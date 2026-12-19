@@ -7,12 +7,18 @@ import {
   BEAT_LABEL_FONT_SIZE,
   BEAT_STROKE,
   BEAT_TOP,
-  CHIP_FONT_SIZE,
-  CHIP_GAP,
-  CHIP_HEIGHT,
-  CHIP_PAD_X,
   COLORS,
   DURATION_FONT_SIZE,
+  ENEMY_CARD_CONTENT_GAP,
+  ENEMY_CARD_FONT_SIZE,
+  ENEMY_CARD_GAP,
+  ENEMY_CARD_MAX_WIDTH,
+  ENEMY_CARD_MIN_FONT_SIZE,
+  ENEMY_CARD_MIN_WIDTH,
+  ENEMY_CARD_PAD_X,
+  ENEMY_CARD_PAD_Y,
+  ENEMY_CARD_RADIUS,
+  ENEMY_CARD_ROW_HEIGHT,
   ENV_FONT_SIZE,
   ENV_PROJECTION_DASH,
   ENV_PROJECTION_MARKER_HALF_WIDTH,
@@ -41,8 +47,8 @@ import {
   timeToX,
   type Layout,
 } from '../layout';
-import type { Beat, Project } from '../types';
-import { formatDuration } from '../format';
+import type { Beat, EnemyTag, Project } from '../types';
+import { clamp, formatDuration } from '../format';
 import { TENSION_MAX } from '../tension';
 
 export interface ChartVisualsProps {
@@ -103,23 +109,100 @@ function placeBeatLabel(beat: Beat, widthPx: number, heightPx: number): LabelPla
   return { orientation, fontSize };
 }
 
-interface ChipMetric {
-  text: string;
-  fontSize: number;
-  width: number;
+interface EnemyCardRow {
+  enemy: EnemyTag;
+  countText: string;
 }
 
-function chipMetric(text: string, beatWidth: number): ChipMetric {
-  const base = measureText(text, CHIP_FONT_SIZE, 600);
-  const maxWidth = Math.max(beatWidth * 2.25, 150);
-  let fontSize = CHIP_FONT_SIZE;
-  let textWidth = base;
-  if (base + 2 * CHIP_PAD_X > maxWidth) {
-    const scale = (maxWidth - 2 * CHIP_PAD_X) / Math.max(1, base);
-    fontSize = Math.max(11, Math.floor(CHIP_FONT_SIZE * scale * 2) / 2);
-    textWidth = measureText(text, fontSize, 600);
-  }
-  return { text, fontSize, width: Math.max(48, Math.ceil(textWidth + 2 * CHIP_PAD_X)) };
+interface EnemyCardLayout {
+  beat: Beat;
+  rows: EnemyCardRow[];
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  connectorX: number;
+  fontSize: number;
+}
+
+/**
+ * Option B enemy cards: one content-sized card below each Beat that has enemies.
+ * Cards sit in a corridor bounded by midpoints to the neighbouring enemy cards (and the
+ * plot edges), so they never overlap; long names shrink the shared row font to fit.
+ */
+function layoutEnemyCards(
+  project: Project,
+  layout: Layout,
+  beatWidths: number[],
+  durationMs: number,
+): EnemyCardLayout[] {
+  const entries: { beat: Beat; centerX: number }[] = [];
+  project.beats.forEach((beat, beatIndex) => {
+    if (beat.enemies.length === 0) return;
+    const startX = timeToX(beat.startMs, layout, durationMs);
+    entries.push({ beat, centerX: startX + beatWidths[beatIndex] / 2 });
+  });
+
+  return entries.map((entry, position) => {
+    const previous = position > 0 ? entries[position - 1] : null;
+    const next = position < entries.length - 1 ? entries[position + 1] : null;
+    const leftBound = previous ? (previous.centerX + entry.centerX) / 2 : layout.plotLeft;
+    const rightBound = next ? (entry.centerX + next.centerX) / 2 : layout.plotRight;
+    const slotWidth = Math.max(0, rightBound - leftBound);
+    const gap = Math.min(ENEMY_CARD_GAP, slotWidth * 0.2);
+    const maxCardWidth = Math.max(0, slotWidth - gap);
+
+    const rows: EnemyCardRow[] = entry.beat.enemies.map((enemy) => ({
+      enemy,
+      countText: `×${enemy.count && enemy.count > 1 ? enemy.count : 1}`,
+    }));
+    const maxNameWidth = Math.max(
+      ...rows.map((row) => measureText(row.enemy.name, ENEMY_CARD_FONT_SIZE, 600)),
+    );
+    const maxCountWidth = Math.max(
+      ...rows.map((row) => measureText(row.countText, ENEMY_CARD_FONT_SIZE, 600)),
+    );
+    const neededTextWidth = maxNameWidth + ENEMY_CARD_CONTENT_GAP + maxCountWidth;
+    const desiredWidth = Math.max(
+      ENEMY_CARD_MIN_WIDTH,
+      Math.ceil(neededTextWidth + 2 * ENEMY_CARD_PAD_X),
+    );
+    const width = Math.max(
+      0,
+      Math.floor(Math.min(desiredWidth, ENEMY_CARD_MAX_WIDTH, maxCardWidth)),
+    );
+
+    let fontSize = ENEMY_CARD_FONT_SIZE;
+    const contentWidth = Math.max(0, width - 2 * ENEMY_CARD_PAD_X);
+    if (contentWidth < neededTextWidth) {
+      const availableText = Math.max(0, contentWidth - ENEMY_CARD_CONTENT_GAP);
+      const scale = availableText / Math.max(1, maxNameWidth + maxCountWidth);
+      fontSize = Math.max(
+        ENEMY_CARD_MIN_FONT_SIZE,
+        Math.floor(ENEMY_CARD_FONT_SIZE * Math.min(1, scale) * 2) / 2,
+      );
+    }
+
+    const inset = gap / 2;
+    const centerX = clamp(
+      entry.centerX,
+      leftBound + inset + width / 2,
+      rightBound - inset - width / 2,
+    );
+    const x = centerX - width / 2;
+    const linkMargin = Math.min(8, width / 2);
+    const connectorX = clamp(entry.centerX, x + linkMargin, x + width - linkMargin);
+    return {
+      beat: entry.beat,
+      rows,
+      x,
+      y: layout.enemyCardTop,
+      width,
+      height: rows.length * ENEMY_CARD_ROW_HEIGHT + 2 * ENEMY_CARD_PAD_Y,
+      connectorX,
+      fontSize,
+    };
+  });
 }
 
 /**
@@ -132,6 +215,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
   const envWidths = project.environments.map(
     (e) => envTimeToX(e.endMs, layout, durationMs) - envTimeToX(e.startMs, layout, durationMs),
   );
+  const enemyCards = layoutEnemyCards(project, layout, beatWidths, durationMs);
   const envBoundaryTimes = environmentBoundaryTimes(project.environments);
 
   const beatCountText = `${project.beats.length} BEATS`;
@@ -361,39 +445,73 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
         })}
       </g>
 
-      {/* 5. Enemy chips under combat beats (allowed to overhang narrow beats, as in the reference) */}
+      {/* 5. Enemy cards under combat beats: name left, count right, connected to their Beat */}
       <g data-layer="enemies">
-        {project.beats.map((beat, i) => {
-          if (beat.enemies.length === 0) return null;
-          const startX = timeToX(beat.startMs, layout, durationMs);
-          const centerX = startX + beatWidths[i] / 2;
+        {enemyCards.map((card) => {
+          const beat = card.beat;
           return (
-            <g key={`enemies-${beat.id}`} data-enemies-for={beat.id}>
-              {beat.enemies.map((enemy, row) => {
-                const text = enemy.count && enemy.count > 1 ? `${enemy.name} ×${enemy.count}` : enemy.name;
-                const metric = chipMetric(text, beatWidths[i]);
-                const y = layout.chipTop + row * (layout.chipHeight + layout.chipGap);
+            <g key={`enemies-${beat.id}`} data-enemies-for={beat.id} data-enemy-card={beat.id}>
+              <line
+                data-enemy-connector={beat.id}
+                x1={card.connectorX}
+                x2={card.connectorX}
+                y1={layout.baseline + 6}
+                y2={card.y - 2}
+                stroke={COLORS.enemy}
+                strokeWidth={1.25}
+                strokeOpacity={0.4}
+              />
+              <rect
+                data-enemy-card-bg={beat.id}
+                x={card.x}
+                y={card.y}
+                width={card.width}
+                height={card.height}
+                rx={ENEMY_CARD_RADIUS}
+                fill={COLORS.enemyCard}
+                stroke={COLORS.enemy}
+                strokeWidth={1.25}
+              />
+              {card.rows.map((row, rowIndex) => {
+                const rowTop =
+                  card.y + ENEMY_CARD_PAD_Y + rowIndex * ENEMY_CARD_ROW_HEIGHT;
+                const rowCenterY = rowTop + ENEMY_CARD_ROW_HEIGHT / 2;
                 return (
-                  <g key={enemy.id} data-enemy-id={enemy.id}>
-                    <rect
-                      x={centerX - metric.width / 2}
-                      y={y}
-                      width={metric.width}
-                      height={layout.chipHeight}
-                      fill={COLORS.enemy}
-                      rx={0}
-                    />
+                  <g key={row.enemy.id} data-enemy-id={row.enemy.id}>
+                    {rowIndex > 0 ? (
+                      <line
+                        data-enemy-card-rule={row.enemy.id}
+                        x1={card.x + ENEMY_CARD_PAD_X}
+                        x2={card.x + card.width - ENEMY_CARD_PAD_X}
+                        y1={rowTop}
+                        y2={rowTop}
+                        stroke={COLORS.enemyCardRule}
+                        strokeWidth={1}
+                      />
+                    ) : null}
                     <ChartText
-                      x={centerX}
-                      y={y + layout.chipHeight / 2}
-                      textAnchor="middle"
+                      data-enemy-name={row.enemy.id}
+                      x={card.x + ENEMY_CARD_PAD_X}
+                      y={rowCenterY}
+                      textAnchor="start"
                       dominantBaseline="central"
-                      fontSize={metric.fontSize}
+                      fontSize={card.fontSize}
                       fontWeight={600}
-                      fill={COLORS.white}
-                      letterSpacing={0.15}
+                      fill={COLORS.enemyCardInk}
                     >
-                      {metric.text}
+                      {row.enemy.name}
+                    </ChartText>
+                    <ChartText
+                      data-enemy-count={row.enemy.id}
+                      x={card.x + card.width - ENEMY_CARD_PAD_X}
+                      y={rowCenterY}
+                      textAnchor="end"
+                      dominantBaseline="central"
+                      fontSize={card.fontSize}
+                      fontWeight={600}
+                      fill={COLORS.enemy}
+                    >
+                      {row.countText}
                     </ChartText>
                   </g>
                 );

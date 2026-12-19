@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { buildSvgMarkup, exportBaseName, renderPngBlob } from './export';
 import {
   COLORS,
+  ENEMY_CARD_GAP,
+  ENEMY_CARD_PAD_X,
+  ENEMY_CARD_PAD_Y,
+  ENEMY_CARD_RADIUS,
+  ENEMY_CARD_ROW_HEIGHT,
   ENV_PROJECTION_DASH,
   ENV_PROJECTION_MARKER_HALF_WIDTH,
   ENV_PROJECTION_MARKER_HEIGHT,
@@ -97,6 +102,87 @@ describe('standalone SVG export', () => {
     expect(markup).not.toContain('data-layer="minute-grid"');
     expect(markup).not.toContain('data-minute=');
     expect(markup).toContain('13 BEATS');
+  });
+
+  it('renders enemy type and count as one aligned card per enemy-bearing beat', () => {
+    const project = makeSampleProject();
+    project.beats[1].enemies[0].count = 3;
+    const layout = computeLayout(project);
+    const markup = buildSvgMarkup(project);
+
+    const cardIds = [...markup.matchAll(/<g[^>]*data-enemy-card="([^"]+)"/g)].map((m) => m[1]);
+    expect(cardIds).toEqual(['beat-2', 'beat-4', 'beat-6', 'beat-8', 'beat-10', 'beat-12']);
+    expect(markup.match(/<line[^>]*data-enemy-connector=/g)).toHaveLength(cardIds.length);
+
+    const nameTags = [...markup.matchAll(/<text[^>]*data-enemy-name="([^"]+)"[^>]*>([^<]*)<\/text>/g)];
+    const countTags = [...markup.matchAll(/<text[^>]*data-enemy-count="([^"]+)"[^>]*>([^<]*)<\/text>/g)];
+    expect(nameTags).toHaveLength(14);
+    expect(countTags).toHaveLength(14);
+    expect(countTags.find((match) => match[1] === 'enemy-2-1')?.[2]).toBe('×3');
+    expect(countTags.filter((match) => match[1] !== 'enemy-2-1').every((match) => match[2] === '×1')).toBe(
+      true,
+    );
+
+    const readAttrs = (tag: string) =>
+      new Map([...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map((match) => [match[1], match[2]] as const));
+    const rects = [...markup.matchAll(/<rect[^>]*data-enemy-card-bg="([^"]+)"[^>]*>/g)].map((match) => {
+      const attrs = readAttrs(match[0]);
+      return {
+        id: match[1],
+        attrs,
+        x: Number(attrs.get('x')),
+        y: Number(attrs.get('y')),
+        width: Number(attrs.get('width')),
+        height: Number(attrs.get('height')),
+      };
+    });
+    expect(rects).toHaveLength(6);
+    for (const card of rects) {
+      expect(card.y).toBe(layout.enemyCardTop);
+      expect(card.width).toBeGreaterThan(0);
+      expect(card.attrs.get('rx')).toBe(String(ENEMY_CARD_RADIUS));
+      expect(card.attrs.get('fill')).toBe(COLORS.enemyCard);
+      expect(card.attrs.get('stroke')).toBe(COLORS.enemy);
+    }
+    const byId = new Map(rects.map((card) => [card.id, card]));
+    expect(byId.get('beat-2')?.height).toBe(3 * ENEMY_CARD_ROW_HEIGHT + 2 * ENEMY_CARD_PAD_Y);
+    expect(byId.get('beat-12')?.height).toBe(1 * ENEMY_CARD_ROW_HEIGHT + 2 * ENEMY_CARD_PAD_Y);
+
+    const ordered = [...rects].sort((a, b) => a.x - b.x);
+    expect(ordered[0].x).toBeGreaterThanOrEqual(layout.plotLeft);
+    expect(ordered[ordered.length - 1].x + ordered[ordered.length - 1].width).toBeLessThanOrEqual(
+      layout.plotRight,
+    );
+    for (let i = 1; i < ordered.length; i++) {
+      expect(ordered[i].x - (ordered[i - 1].x + ordered[i - 1].width)).toBeGreaterThanOrEqual(
+        ENEMY_CARD_GAP - 1e-6,
+      );
+    }
+
+    const beat2 = byId.get('beat-2')!;
+    const rowCenterY = beat2.y + ENEMY_CARD_PAD_Y + ENEMY_CARD_ROW_HEIGHT / 2;
+    const meleeNameTag =
+      markup.match(/<text[^>]*data-enemy-name="enemy-2-1"[^>]*>MELEE<\/text>/)?.[0] ?? '';
+    const meleeCountTag =
+      markup.match(/<text[^>]*data-enemy-count="enemy-2-1"[^>]*>×3<\/text>/)?.[0] ?? '';
+    expect(meleeNameTag).toContain(`x="${beat2.x + ENEMY_CARD_PAD_X}"`);
+    expect(meleeNameTag).toContain('text-anchor="start"');
+    expect(meleeNameTag).toContain(`y="${rowCenterY}"`);
+    expect(meleeCountTag).toContain(`x="${beat2.x + beat2.width - ENEMY_CARD_PAD_X}"`);
+    expect(meleeCountTag).toContain('text-anchor="end"');
+    expect(meleeCountTag).toContain(`y="${rowCenterY}"`);
+
+    const beat2Beat = project.beats[1];
+    const beat2Start = timeToX(beat2Beat.startMs, layout, project.durationMs);
+    const beat2Width = timeToX(beat2Beat.endMs, layout, project.durationMs) - beat2Start;
+    const linkX = beat2Start + beat2Width / 2;
+    const connector = markup.match(/<line[^>]*data-enemy-connector="beat-2"[^>]*>/)?.[0] ?? '';
+    expect(connector).toContain(`x1="${linkX}"`);
+    expect(connector).toContain(`x2="${linkX}"`);
+    expect(connector).toContain(`y1="${layout.baseline + 6}"`);
+    expect(connector).toContain(`y2="${layout.enemyCardTop - 2}"`);
+    expect(linkX).toBeGreaterThanOrEqual(beat2.x);
+    expect(linkX).toBeLessThanOrEqual(beat2.x + beat2.width);
   });
 
   it('projects every environment boundary down to the top edge of the beat plot', () => {

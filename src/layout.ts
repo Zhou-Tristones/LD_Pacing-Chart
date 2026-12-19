@@ -27,11 +27,22 @@ export const BEAT_HEIGHT = BASELINE - BEAT_TOP; // 352
 export const CURVE_TOP = BEAT_TOP;
 export const CURVE_BOTTOM = BASELINE;
 
-export const CHIP_TOP = BASELINE + 86;
-export const CHIP_HEIGHT = 34;
-export const CHIP_GAP = 8;
-export const CHIP_FONT_SIZE = 18;
-export const CHIP_PAD_X = 14;
+/** Top edge of the enemy-card row below the beat plot. */
+export const ENEMY_CARD_TOP = BASELINE + 86;
+/** Card padding, row height and horizontal style. */
+export const ENEMY_CARD_PAD_X = 12;
+export const ENEMY_CARD_PAD_Y = 8;
+export const ENEMY_CARD_ROW_HEIGHT = 28;
+export const ENEMY_CARD_CONTENT_GAP = 10;
+export const ENEMY_CARD_RADIUS = 8;
+export const ENEMY_CARD_FONT_SIZE = 16;
+export const ENEMY_CARD_MIN_FONT_SIZE = 9;
+export const ENEMY_CARD_MIN_WIDTH = 112;
+export const ENEMY_CARD_MAX_WIDTH = 220;
+/** Preferred horizontal gap between the cards of neighbouring beats. */
+export const ENEMY_CARD_GAP = 10;
+/** Bottom whitespace below the tallest enemy card. */
+export const ENEMY_CARD_BOTTOM_GAP = 34;
 
 export const HEADER_Y = 50;
 /** Y position of the footer row (the duration label below the plot). */
@@ -95,6 +106,9 @@ export const COLORS = {
   traversal: '#ffffff',
   custom: '#dbe2ea',
   enemy: '#bf0000',
+  enemyCard: '#fff7f7',
+  enemyCardInk: '#3f0d12',
+  enemyCardRule: '#efcaca',
   ink: '#000000',
   white: '#ffffff',
   accent: '#2563eb',
@@ -127,10 +141,7 @@ export interface Layout {
   beatHeight: number;
   curveTop: number;
   curveBottom: number;
-  chipTop: number;
-  chipHeight: number;
-  chipGap: number;
-  chipFontSize: number;
+  enemyCardTop: number;
 }
 
 export function computeLayout(project: Project): Layout {
@@ -138,7 +149,8 @@ export function computeLayout(project: Project): Layout {
   for (const beat of project.beats) {
     if (beat.enemies.length > maxRows) maxRows = beat.enemies.length;
   }
-  const contentBottom = CHIP_TOP + (maxRows > 0 ? maxRows * CHIP_HEIGHT + (maxRows - 1) * CHIP_GAP : 0) + 34;
+  const cardHeight = maxRows > 0 ? maxRows * ENEMY_CARD_ROW_HEIGHT + 2 * ENEMY_CARD_PAD_Y : 0;
+  const contentBottom = ENEMY_CARD_TOP + cardHeight + ENEMY_CARD_BOTTOM_GAP;
   const height = Math.max(BASE_CHART_HEIGHT, contentBottom);
   return {
     width: CHART_WIDTH,
@@ -155,10 +167,7 @@ export function computeLayout(project: Project): Layout {
     beatHeight: BEAT_HEIGHT,
     curveTop: CURVE_TOP,
     curveBottom: CURVE_BOTTOM,
-    chipTop: CHIP_TOP,
-    chipHeight: CHIP_HEIGHT,
-    chipGap: CHIP_GAP,
-    chipFontSize: CHIP_FONT_SIZE,
+    enemyCardTop: ENEMY_CARD_TOP,
   };
 }
 

@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   BASE_CHART_HEIGHT,
   CHART_WIDTH,
-  CHIP_GAP,
-  CHIP_HEIGHT,
-  CHIP_TOP,
   COLORS,
   computeLayout,
   beatFill,
+  ENEMY_CARD_BOTTOM_GAP,
+  ENEMY_CARD_PAD_Y,
+  ENEMY_CARD_ROW_HEIGHT,
+  ENEMY_CARD_TOP,
   ENV_WIDTH,
   environmentBoundaryTimes,
   findBeatIndexAt,
@@ -35,14 +36,17 @@ describe('chart layout', () => {
     expect(layout.envX).toBe(layout.plotLeft);
     expect(layout.envWidth).toBe(ENV_WIDTH);
     expect(layout.envWidth).toBe(layout.plotWidth);
+    expect(layout.enemyCardTop).toBe(ENEMY_CARD_TOP);
   });
 
-  it('grows the canvas when a beat has many enemy chips', () => {
+  it('grows the canvas when a beat has many enemy cards', () => {
     const project = updateProject(makeSampleProject(), (p) => {
       p.beats[0].enemies = Array.from({ length: 8 }, (_, i) => ({ id: `x-${i}`, name: `ENEMY ${i}` }));
     });
     const layout = computeLayout(project);
-    expect(layout.height).toBe(CHIP_TOP + 8 * CHIP_HEIGHT + 7 * CHIP_GAP + 34);
+    expect(layout.height).toBe(
+      ENEMY_CARD_TOP + 8 * ENEMY_CARD_ROW_HEIGHT + 2 * ENEMY_CARD_PAD_Y + ENEMY_CARD_BOTTOM_GAP,
+    );
     expect(layout.height).toBeGreaterThan(BASE_CHART_HEIGHT);
   });
 

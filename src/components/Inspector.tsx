@@ -1146,7 +1146,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
           </button>
         </div>
         <p className="field-hint">
-          数量会显示为 ×N；数量为 1 时只显示名称。自定义添加的敌人会收入预设库，预设右上角的 × 只删除预设。
+          每个战斗 Beat 下方会显示一张敌人卡片：左列名称、右列数量（统一为 ×N，数量为 1 时也显示 ×1）。自定义添加的敌人会收入预设库，预设右上角的 × 只删除预设。
         </p>
       </div>
 

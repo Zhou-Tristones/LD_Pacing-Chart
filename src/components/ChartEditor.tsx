@@ -315,7 +315,7 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
       }
     }
 
-    // Beat body or enemy chip area selects the beat under the pointer.
+    // Beat body or enemy card area selects the beat under the pointer.
     if (
       p.x >= layout.plotLeft - 4 &&
       p.x <= layout.plotRight + 4 &&
