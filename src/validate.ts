@@ -1,0 +1,316 @@
+import {
+  DEFAULT_ENEMY_PRESETS,
+  ENEMY_NAME_MAX_LENGTH,
+  findEnemyPresetIndex,
+} from './enemies';
+import { newId } from './ids';
+import { COLORS, LEGACY_TENSION_STYLE_LIMITS, TENSION_STYLE_LIMITS } from './layout';
+import {
+  DEFAULT_TENSION_LABEL,
+  POINT_EVENT_MAX_LENGTH,
+  TENSION_LABEL_MAX_LENGTH,
+  TENSION_MAX,
+  roundTensionValue,
+} from './tension';
+import type {
+  Beat,
+  BeatKind,
+  DisplayOptions,
+  EnemyTag,
+  EnvSegment,
+  LabelLayout,
+  Project,
+  TensionPoint,
+  TensionStyleKey,
+} from './types';
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+
+function fail(message: string): never {
+  throw new Error(`项目文件格式错误：${message}`);
+}
+
+function asObject(value: unknown, path: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    fail(`${path} 必须是对象`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function numField(obj: Record<string, unknown>, key: string, path: string): number {
+  const value = obj[key];
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    fail(`${path}.${key} 必须是数字`);
+  }
+  return value;
+}
+
+function isBeatKind(value: unknown): value is BeatKind {
+  return value === 'traversal' || value === 'combat' || value === 'custom';
+}
+
+function isLabelLayout(value: unknown): value is LabelLayout {
+  return value === 'auto' || value === 'horizontal' || value === 'vertical';
+}
+
+function tensionStyleValue(
+  obj: Record<string, unknown>,
+  key: TensionStyleKey,
+  path: string,
+  legacy: boolean,
+): number {
+  const raw = obj[key];
+  const limits = TENSION_STYLE_LIMITS[key];
+  if (raw === undefined) return limits.default;
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    fail(`${path}.${key} 必须是数字`);
+  }
+  // Version 1 and 2 files may carry style values from the old bounds. Validate the raw
+  // value against the bounds of its own version, then cap it to the current maximum.
+  const allowed = legacy ? LEGACY_TENSION_STYLE_LIMITS[key] : limits;
+  if (raw < allowed.min || raw > allowed.max) {
+    fail(`${path}.${key} 必须在 ${allowed.min} 到 ${allowed.max} 之间`);
+  }
+  const snapped = Math.round(raw / limits.step) * limits.step;
+  return Math.min(limits.max, snapped);
+}
+
+/**
+ * Validate and normalize an imported / autosaved project.
+ * Accepts v1 projects (0–100 emotion scale), v2 projects (older curve/point style
+ * limits) and v3–v6 projects. Everything is written back as version 7; a legacy
+ * `display.showAxes` field is ignored because axes are no longer drawn, older files
+ * without `enemyPresets` receive the default library, and points without an `event`
+ * keep an empty event note.
+ * Throws a user-facing Chinese error message when the data is not a valid project.
+ */
+export function parseProject(input: unknown): Project {
+  const o = asObject(input, '根节点');
+  if (
+    o.version !== 1 &&
+    o.version !== 2 &&
+    o.version !== 3 &&
+    o.version !== 4 &&
+    o.version !== 5 &&
+    o.version !== 6 &&
+    o.version !== 7
+  ) {
+    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6 与 7）`);
+  }
+  const legacyScale = o.version === 1;
+  const legacyStyle = o.version === 1 || o.version === 2;
+  const durationMs = Math.round(numField(o, 'durationMs', '项目'));
+  if (durationMs < 1) fail('durationMs 必须大于 0');
+  const title = typeof o.title === 'string' ? o.title : '未命名关卡';
+
+  const enemyPresets: string[] = [];
+  if (o.enemyPresets === undefined) {
+    enemyPresets.push(...DEFAULT_ENEMY_PRESETS);
+  } else {
+    if (!Array.isArray(o.enemyPresets)) fail('enemyPresets 必须是数组');
+    o.enemyPresets.forEach((raw, i) => {
+      const path = `enemyPresets[${i}]`;
+      if (typeof raw !== 'string') fail(`${path} 必须是字符串`);
+      const name = raw.trim();
+      if (!name) fail(`${path} 不能为空`);
+      if (Array.from(name).length > ENEMY_NAME_MAX_LENGTH) {
+        fail(`${path} 不能超过 ${ENEMY_NAME_MAX_LENGTH} 个字符`);
+      }
+      if (findEnemyPresetIndex(enemyPresets, name) >= 0) return;
+      enemyPresets.push(name);
+    });
+  }
+
+  if (!Array.isArray(o.beats) || o.beats.length === 0) {
+    fail('beats 必须是非空数组');
+  }
+  const usedBeatIds = new Set<string>();
+  const beats: Beat[] = o.beats.map((raw, i) => {
+    const path = `beats[${i}]`;
+    const b = asObject(raw, path);
+    const startMs = Math.round(numField(b, 'startMs', path));
+    const endMs = Math.round(numField(b, 'endMs', path));
+    if (endMs <= startMs) fail(`${path} 的 endMs 必须大于 startMs`);
+
+    let kind: BeatKind = 'traversal';
+    if (b.kind !== undefined) {
+      if (!isBeatKind(b.kind)) fail(`${path}.kind 只能是 traversal / combat / custom`);
+      kind = b.kind;
+    }
+    let labelLayout: LabelLayout = 'auto';
+    if (b.labelLayout !== undefined) {
+      if (!isLabelLayout(b.labelLayout)) fail(`${path}.labelLayout 只能是 auto / horizontal / vertical`);
+      labelLayout = b.labelLayout;
+    }
+    const label = typeof b.label === 'string' ? b.label : '';
+    let color: string | undefined;
+    if (b.color !== undefined && b.color !== null && b.color !== '') {
+      if (typeof b.color !== 'string' || !HEX.test(b.color)) fail(`${path}.color 必须是 #RRGGBB`);
+      color = b.color;
+    }
+
+    const enemies: EnemyTag[] = [];
+    if (b.enemies !== undefined) {
+      if (!Array.isArray(b.enemies)) fail(`${path}.enemies 必须是数组`);
+      b.enemies.forEach((rawTag, j) => {
+        const tagPath = `${path}.enemies[${j}]`;
+        const t = asObject(rawTag, tagPath);
+        const name = typeof t.name === 'string' ? t.name.trim() : '';
+        if (!name) fail(`${tagPath}.name 不能为空`);
+        let count: number | undefined;
+        if (t.count !== undefined && t.count !== null) {
+          if (typeof t.count !== 'number' || !Number.isFinite(t.count)) {
+            fail(`${tagPath}.count 必须是数字`);
+          }
+          const c = Math.round(t.count);
+          if (c > 1) count = c;
+        }
+        const id = typeof t.id === 'string' && t.id ? t.id : newId('enemy');
+        const tag: EnemyTag = { id, name };
+        if (count !== undefined) tag.count = count;
+        enemies.push(tag);
+      });
+    }
+
+    let id = typeof b.id === 'string' && b.id ? b.id : newId('beat');
+    while (usedBeatIds.has(id)) id = newId('beat');
+    usedBeatIds.add(id);
+
+    const beat: Beat = { id, startMs, endMs, kind, label, labelLayout, enemies };
+    if (color) beat.color = color;
+    if (typeof b.note === 'string') beat.note = b.note;
+    return beat;
+  });
+  beats.sort((a, b) => a.startMs - b.startMs);
+  if (beats[0].startMs !== 0) fail('第一个 beat 必须从 0 开始');
+  if (beats[beats.length - 1].endMs !== durationMs) {
+    fail('最后一个 beat 必须结束于 durationMs');
+  }
+  for (let i = 1; i < beats.length; i++) {
+    if (beats[i].startMs !== beats[i - 1].endMs) {
+      fail(`beat 分段必须首尾相接（第 ${i} 段与第 ${i + 1} 段之间有缝隙或重叠）`);
+    }
+  }
+
+  if (!Array.isArray(o.environments) || o.environments.length === 0) {
+    fail('environments 必须是非空数组');
+  }
+  const usedEnvIds = new Set<string>();
+  const environments: EnvSegment[] = o.environments.map((raw, i) => {
+    const path = `environments[${i}]`;
+    const e = asObject(raw, path);
+    const startMs = Math.round(numField(e, 'startMs', path));
+    const endMs = Math.round(numField(e, 'endMs', path));
+    if (endMs <= startMs) fail(`${path} 的 endMs 必须大于 startMs`);
+    const label = typeof e.label === 'string' ? e.label : '';
+    let color: string = COLORS.custom;
+    if (e.color !== undefined) {
+      if (typeof e.color !== 'string' || !HEX.test(e.color)) fail(`${path}.color 必须是 #RRGGBB`);
+      color = e.color;
+    }
+    let id = typeof e.id === 'string' && e.id ? e.id : newId('env');
+    while (usedEnvIds.has(id)) id = newId('env');
+    usedEnvIds.add(id);
+    return { id, startMs, endMs, label, color };
+  });
+  environments.sort((a, b) => a.startMs - b.startMs);
+  if (environments[0].startMs !== 0) fail('第一个环境段必须从 0 开始');
+  if (environments[environments.length - 1].endMs !== durationMs) {
+    fail('最后一个环境段必须结束于 durationMs');
+  }
+  for (let i = 1; i < environments.length; i++) {
+    if (environments[i].startMs !== environments[i - 1].endMs) {
+      fail(`环境分段必须首尾相接（第 ${i} 段与第 ${i + 1} 段之间有缝隙或重叠）`);
+    }
+  }
+
+  const tensionPoints: TensionPoint[] = [];
+  let tensionLabel: string = DEFAULT_TENSION_LABEL;
+  let tensionStrokeWidth: number = TENSION_STYLE_LIMITS.strokeWidth.default;
+  let tensionPointRadius: number = TENSION_STYLE_LIMITS.pointRadius.default;
+  if (o.tension !== undefined) {
+    const tension = asObject(o.tension, 'tension');
+    if (tension.label !== undefined) {
+      if (typeof tension.label !== 'string') fail('tension.label 必须是字符串');
+      const label = tension.label.trim().replace(/\s+/g, ' ');
+      if (!label) fail('tension.label 不能为空');
+      if (Array.from(label).length > TENSION_LABEL_MAX_LENGTH) {
+        fail(`tension.label 不能超过 ${TENSION_LABEL_MAX_LENGTH} 个字符`);
+      }
+      tensionLabel = label;
+    }
+    tensionStrokeWidth = tensionStyleValue(tension, 'strokeWidth', 'tension', legacyStyle);
+    tensionPointRadius = tensionStyleValue(tension, 'pointRadius', 'tension', legacyStyle);
+    if (tension.points !== undefined) {
+      if (!Array.isArray(tension.points)) fail('tension.points 必须是数组');
+      tension.points.forEach((raw, i) => {
+        const path = `tension.points[${i}]`;
+        const p = asObject(raw, path);
+        const t = Math.round(numField(p, 't', path));
+        const rawV = numField(p, 'v', path);
+        if (t < 0 || t > durationMs) fail(`${path}.t 必须在 0 到 durationMs 之间`);
+        if (legacyScale) {
+          if (rawV < 0 || rawV > 100) fail(`${path}.v 必须在 0 到 100 之间`);
+        } else if (rawV < 0 || rawV > TENSION_MAX) {
+          fail(`${path}.v 必须在 0 到 ${TENSION_MAX} 之间`);
+        }
+        let event: string | undefined;
+        if (p.event !== undefined) {
+          if (typeof p.event !== 'string') fail(`${path}.event 必须是字符串`);
+          const cleaned = p.event.trim().replace(/\s+/g, ' ');
+          if (Array.from(cleaned).length > POINT_EVENT_MAX_LENGTH) {
+            fail(`${path}.event 不能超过 ${POINT_EVENT_MAX_LENGTH} 个字符`);
+          }
+          if (cleaned) event = cleaned;
+        }
+        const id = typeof p.id === 'string' && p.id ? p.id : newId('pt');
+        tensionPoints.push({
+          id,
+          t,
+          v: roundTensionValue(legacyScale ? rawV / 10 : rawV),
+          ...(event ? { event } : {}),
+        });
+      });
+    }
+  }
+  tensionPoints.sort((a, b) => a.t - b.t);
+  for (let i = 1; i < tensionPoints.length; i++) {
+    if (tensionPoints[i].t === tensionPoints[i - 1].t) {
+      fail(`${tensionLabel}控制点的时间不能相同（请删除重复的点）`);
+    }
+  }
+
+  const rawDisplay = o.display !== undefined ? asObject(o.display, 'display') : {};
+  const display: DisplayOptions = {
+    showTitle: typeof rawDisplay.showTitle === 'boolean' ? rawDisplay.showTitle : false,
+    showBeatCount: typeof rawDisplay.showBeatCount === 'boolean' ? rawDisplay.showBeatCount : true,
+    showDuration: typeof rawDisplay.showDuration === 'boolean' ? rawDisplay.showDuration : true,
+    showMinuteGrid: typeof rawDisplay.showMinuteGrid === 'boolean' ? rawDisplay.showMinuteGrid : true,
+    showMetricScale:
+      typeof rawDisplay.showMetricScale === 'boolean' ? rawDisplay.showMetricScale : true,
+  };
+
+  return {
+    version: 7,
+    title,
+    durationMs,
+    enemyPresets,
+    environments,
+    beats,
+    tension: {
+      label: tensionLabel,
+      points: tensionPoints,
+      strokeWidth: tensionStrokeWidth,
+      pointRadius: tensionPointRadius,
+    },
+    display,
+  };
+}
+
+export function tryParseProject(input: unknown): Project | null {
+  try {
+    return parseProject(input);
+  } catch {
+    return null;
+  }
+}

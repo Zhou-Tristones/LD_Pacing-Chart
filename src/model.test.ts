@@ -1,0 +1,497 @@
+import { describe, expect, it } from 'vitest';
+import {
+  addEnemyPreset,
+  addEnemyTag,
+  addTensionPoint,
+  mergeBeatLeft,
+  mergeBeatRight,
+  mergeEnvLeft,
+  mergeEnvRight,
+  moveBeatBoundary,
+  moveEnvBoundary,
+  moveEnemyTag,
+  moveTensionPoint,
+  normalizePointTimes,
+  removeBeat,
+  removeEnemyPreset,
+  removeEnemyTag,
+  removeEnv,
+  removeTensionPoint,
+  setDuration,
+  setTensionEvent,
+  setTensionLabel,
+  setTensionStyle,
+  snapTimeMs,
+  splitBeat,
+  splitEnv,
+  updateBeat,
+  updateEnemyTag,
+  updateProject,
+  makeBlankProject,
+  makeSampleProject,
+} from './model';
+import { TENSION_STYLE_LIMITS } from './layout';
+import { DEFAULT_ENEMY_PRESETS } from './enemies';
+
+function must<T>(value: T | null | undefined): T {
+  if (value == null) throw new Error('expected a non-null value');
+  return value;
+}
+
+describe('project factories', () => {
+  it('builds the 13-beat reference sample', () => {
+    const p = makeSampleProject();
+    expect(p.version).toBe(7);
+    expect(p.durationMs).toBe(528000);
+    expect(p.beats).toHaveLength(13);
+    expect(p.environments).toHaveLength(4);
+    expect(p.tension.points).toHaveLength(17);
+    expect(p.beats[0].startMs).toBe(0);
+    expect(p.beats[12].endMs).toBe(528000);
+    expect(p.tension.strokeWidth).toBe(5.5);
+    expect(p.tension.pointRadius).toBe(6.5);
+    expect(p.tension.label).toBe('紧张度');
+    expect(p.enemyPresets).toEqual([...DEFAULT_ENEMY_PRESETS]);
+    expect(p.display.showMetricScale).toBe(true);
+    for (let i = 1; i < p.beats.length; i++) {
+      expect(p.beats[i].startMs).toBe(p.beats[i - 1].endMs);
+    }
+    expect(p.beats[1].enemies.map((e) => e.name)).toEqual(['MELEE', 'RANGE', 'MID-BOSS']);
+    expect(p.beats[11].enemies.map((e) => e.name)).toEqual(['BOSS']);
+    expect(p.tension.points[0]).toMatchObject({ t: 0, v: 0.1 });
+    expect(p.tension.points[16]).toMatchObject({ t: 528000, v: 0 });
+  });
+
+  it('builds the blank template', () => {
+    const p = makeBlankProject();
+    expect(p.version).toBe(7);
+    expect(p.durationMs).toBe(120000);
+    expect(p.beats.map((b) => [b.startMs, b.endMs])).toEqual([
+      [0, 30000],
+      [30000, 60000],
+      [60000, 90000],
+      [90000, 120000],
+    ]);
+    expect(p.environments).toHaveLength(1);
+    expect(p.tension.points.map((pt) => pt.t)).toEqual([0, 60000, 120000]);
+    expect(p.tension.points.map((pt) => pt.v)).toEqual([0.8, 3.5, 0.8]);
+    expect(p.tension.label).toBe('紧张度');
+    expect(p.enemyPresets).toEqual([...DEFAULT_ENEMY_PRESETS]);
+    expect(p.display.showMetricScale).toBe(true);
+    expect(p.beats[0].kind).toBe('traversal');
+    expect(p.beats[1].kind).toBe('combat');
+    expect(p.tension.strokeWidth).toBe(5.5);
+    expect(p.tension.pointRadius).toBe(6.5);
+  });
+});
+
+describe('tension curve style', () => {
+  it('snaps and clamps style edits without mutating the input project', () => {
+    expect(TENSION_STYLE_LIMITS.strokeWidth.max).toBe(10);
+    expect(TENSION_STYLE_LIMITS.pointRadius.max).toBe(12);
+    const p = makeSampleProject();
+    expect(TENSION_STYLE_LIMITS.strokeWidth.default).toBe(5.5);
+    expect(TENSION_STYLE_LIMITS.pointRadius.default).toBe(6.5);
+    const thicker = setTensionStyle(p, 'strokeWidth', 8.26);
+    expect(thicker.tension.strokeWidth).toBe(8.5);
+    expect(thicker.tension.pointRadius).toBe(p.tension.pointRadius);
+    expect(thicker.tension.points).toEqual(p.tension.points);
+    expect(setTensionStyle(p, 'strokeWidth', 999).tension.strokeWidth).toBe(
+      TENSION_STYLE_LIMITS.strokeWidth.max,
+    );
+    expect(setTensionStyle(p, 'pointRadius', 999).tension.pointRadius).toBe(
+      TENSION_STYLE_LIMITS.pointRadius.max,
+    );
+    expect(setTensionStyle(p, 'pointRadius', 0).tension.pointRadius).toBe(
+      TENSION_STYLE_LIMITS.pointRadius.min,
+    );
+    expect(setTensionStyle(p, 'strokeWidth', Number.NaN)).toBe(p);
+    expect(setTensionStyle(p, 'strokeWidth', p.tension.strokeWidth)).toBe(p);
+    expect(p.tension.strokeWidth).toBe(5.5);
+  });
+});
+
+describe('emotion metric label', () => {
+  it('normalizes custom labels without mutating the input project', () => {
+    const p = makeSampleProject();
+    const next = setTensionLabel(p, '  惊吓   峰值 ');
+    expect(next.tension.label).toBe('惊吓 峰值');
+    expect(p.tension.label).toBe('紧张度');
+    expect(next.tension.points).toEqual(p.tension.points);
+    expect(setTensionLabel(makeBlankProject(), '兴奋度').tension.label).toBe('兴奋度');
+    expect(setTensionLabel(p, '   ').tension.label).toBe('紧张度');
+    expect(setTensionLabel(p, '紧张度')).toBe(p);
+    const long = setTensionLabel(p, '一'.repeat(30));
+    expect(Array.from(long.tension.label)).toHaveLength(20);
+  });
+});
+
+describe('beat and environment boundaries', () => {
+  it('moves a shared beat boundary without mutating the input', () => {
+    const p = makeSampleProject();
+    const next = moveBeatBoundary(p, 1, 60000);
+    expect(next.beats[0].endMs).toBe(60000);
+    expect(next.beats[1].startMs).toBe(60000);
+    expect(p.beats[0].endMs).toBe(42811);
+    expect(next).not.toBe(p);
+  });
+
+  it('clamps beat boundaries to the minimum beat length', () => {
+    const p = makeSampleProject();
+    expect(moveBeatBoundary(p, 1, 0).beats[1].startMs).toBe(250);
+    expect(moveBeatBoundary(p, 1, 999999).beats[1].startMs).toBe(70210 - 250);
+    expect(moveBeatBoundary(p, 0, 1000)).toBe(p);
+    expect(moveBeatBoundary(p, 13, 1000)).toBe(p);
+  });
+
+  it('moves and clamps environment boundaries', () => {
+    const p = makeSampleProject();
+    const next = moveEnvBoundary(p, 1, 60000);
+    expect(next.environments[0].endMs).toBe(60000);
+    expect(next.environments[1].startMs).toBe(60000);
+    expect(p.environments[0].endMs).toBe(49090);
+    expect(moveEnvBoundary(p, 1, -10).environments[1].startMs).toBe(250);
+    expect(moveEnvBoundary(p, 1, 1e9).environments[1].startMs).toBe(163252 - 250);
+    expect(moveEnvBoundary(p, 0, 1000)).toBe(p);
+    expect(moveEnvBoundary(p, 4, 1000)).toBe(p);
+  });
+});
+
+describe('split and merge operations', () => {
+  it('splits a beat at the given time and leaves the right side empty', () => {
+    const p = makeSampleProject();
+    const res = must(splitBeat(p, 'beat-1', 30000));
+    expect(res.project.beats).toHaveLength(14);
+    const left = res.project.beats[0];
+    const right = res.project.beats[1];
+    expect(left.endMs).toBe(30000);
+    expect(left.label).toBe('RIDE');
+    expect(right.id).toBe(res.newBeatId);
+    expect(right).toMatchObject({ startMs: 30000, endMs: 42811, kind: 'traversal', label: '', enemies: [] });
+    expect(p.beats).toHaveLength(13);
+  });
+
+  it('splits a combat beat and copies layout and explicit color', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[1].color = '#ff0000';
+    });
+    const res = must(splitBeat(p, 'beat-2', 56510));
+    const right = res.project.beats[2];
+    expect(res.project.beats[1].endMs).toBe(56510);
+    expect(right.kind).toBe('combat');
+    expect(right.color).toBe('#ff0000');
+    expect(right.enemies).toEqual([]);
+    expect(res.project.beats[1].enemies).toHaveLength(3);
+  });
+
+  it('refuses to split when either side would be too short', () => {
+    const p = makeSampleProject();
+    expect(splitBeat(p, 'beat-2', 42811 + 100)).toBeNull();
+    expect(splitBeat(p, 'beat-2', 70210 - 100)).toBeNull();
+    expect(splitBeat(p, 'missing', 50000)).toBeNull();
+  });
+
+  it('splits an environment segment and copies label and color', () => {
+    const p = makeSampleProject();
+    const res = must(splitEnv(p, 'env-1', 20000));
+    expect(res.project.environments).toHaveLength(5);
+    expect(res.project.environments[0].endMs).toBe(20000);
+    expect(res.project.environments[1]).toMatchObject({
+      id: res.newEnvId,
+      startMs: 20000,
+      endMs: 49090,
+      label: 'OUTDOOR',
+      color: '#c1dafc',
+    });
+    expect(splitEnv(p, 'env-1', 100)).toBeNull();
+    expect(splitEnv(p, 'nope', 1000)).toBeNull();
+  });
+
+  it('merges beats left, right and via removeBeat semantics', () => {
+    const p = makeSampleProject();
+    const left = mergeBeatLeft(p, 'beat-2');
+    expect(left.beats).toHaveLength(12);
+    expect(left.beats[0].endMs).toBe(70210);
+    expect(left.beats.some((b) => b.id === 'beat-2')).toBe(false);
+    const right = mergeBeatRight(p, 'beat-2');
+    expect(right.beats).toHaveLength(12);
+    expect(right.beats[1].startMs).toBe(42811);
+    expect(right.beats.some((b) => b.id === 'beat-2')).toBe(false);
+    const first = removeBeat(p, 'beat-1');
+    expect(first.beats).toHaveLength(12);
+    expect(first.beats[0].startMs).toBe(0);
+    expect(first.beats[0].id).toBe('beat-2');
+    const last = removeBeat(p, 'beat-13');
+    expect(last.beats).toHaveLength(12);
+    expect(last.beats[11].endMs).toBe(528000);
+    expect(mergeBeatLeft(p, 'beat-1')).toBe(p);
+    expect(mergeBeatRight(p, 'beat-13')).toBe(p);
+  });
+
+  it('keeps at least one beat and one environment segment', () => {
+    const single = updateProject(makeSampleProject(), (p) => {
+      p.beats = [{ ...p.beats[0], endMs: p.durationMs }];
+      p.environments = [{ ...p.environments[0], endMs: p.durationMs }];
+    });
+    expect(removeBeat(single, single.beats[0].id)).toBe(single);
+    expect(removeEnv(single, single.environments[0].id)).toBe(single);
+  });
+
+  it('merges environments left and right', () => {
+    const p = makeSampleProject();
+    const left = mergeEnvLeft(p, 'env-2');
+    expect(left.environments).toHaveLength(3);
+    expect(left.environments[0].endMs).toBe(163252);
+    const right = mergeEnvRight(p, 'env-2');
+    expect(right.environments).toHaveLength(3);
+    expect(right.environments[1].startMs).toBe(49090);
+    expect(right.environments[1].label).toBe('OUTDOOR');
+    expect(mergeEnvLeft(p, 'env-1')).toBe(p);
+    expect(mergeEnvRight(p, 'env-4')).toBe(p);
+  });
+});
+
+describe('enemy tags', () => {
+  it('adds trimmed tags, normalizes counts and rejects duplicates', () => {
+    const p = makeBlankProject();
+    const beat = p.beats[1];
+    const added = addEnemyTag(p, beat.id, '  Archer  ', 3);
+    const tag = added.beats[1].enemies[0];
+    expect(tag.name).toBe('Archer');
+    expect(tag.count).toBe(3);
+    expect(tag.id).toMatch(/^enemy_/);
+    expect(added.beats[1].enemies).toHaveLength(1);
+    expect(p.beats[1].enemies).toHaveLength(0);
+    expect(addEnemyTag(added, beat.id, 'archer')).toBe(added);
+    expect(addEnemyTag(p, beat.id, '   ', 2)).toBe(p);
+    expect(addEnemyTag(p, 'missing', 'X')).toBe(p);
+    const single = addEnemyTag(p, beat.id, 'Boss', 1);
+    expect(single.beats[1].enemies[0].count).toBeUndefined();
+    expect('count' in single.beats[1].enemies[0]).toBe(false);
+  });
+
+  it('updates, moves and removes tags', () => {
+    const seed = makeBlankProject();
+    let p = addEnemyTag(seed, seed.beats[1].id, 'A');
+    const beatId = p.beats[1].id;
+    p = addEnemyTag(p, beatId, 'B', 2);
+    p = addEnemyTag(p, beatId, 'C');
+    const [a, b, c] = p.beats[1].enemies;
+    const moved = moveEnemyTag(p, beatId, b.id, -1);
+    expect(moved.beats[1].enemies.map((e) => e.name)).toEqual(['B', 'A', 'C']);
+    expect(moveEnemyTag(p, beatId, a.id, -1).beats[1].enemies.map((e) => e.name)).toEqual(['A', 'B', 'C']);
+    expect(moveEnemyTag(p, beatId, c.id, 1).beats[1].enemies.map((e) => e.name)).toEqual(['A', 'B', 'C']);
+    const renamed = updateEnemyTag(p, beatId, a.id, { name: 'Archer', count: 5 });
+    expect(renamed.beats[1].enemies[0]).toMatchObject({ name: 'Archer', count: 5 });
+    const cleared = updateEnemyTag(renamed, beatId, a.id, { count: undefined });
+    expect(cleared.beats[1].enemies[0].name).toBe('Archer');
+    expect('count' in cleared.beats[1].enemies[0]).toBe(false);
+    const removed = removeEnemyTag(cleared, beatId, a.id);
+    expect(removed.beats[1].enemies.map((e) => e.name)).toEqual(['B', 'C']);
+  });
+});
+
+describe('enemy preset library', () => {
+  it('adds trimmed custom names once, ignoring case, and never mutates the input', () => {
+    const p = makeSampleProject();
+    const added = addEnemyPreset(p, '  DRAGON  ');
+    expect(added.enemyPresets).toEqual([...DEFAULT_ENEMY_PRESETS, 'DRAGON']);
+    expect(p.enemyPresets).toEqual([...DEFAULT_ENEMY_PRESETS]);
+    expect(added).not.toBe(p);
+    expect(addEnemyPreset(added, 'dragon')).toBe(added);
+    expect(addEnemyPreset(p, '   ')).toBe(p);
+    expect(addEnemyPreset(p, 'x'.repeat(25))).toBe(p);
+    expect(addEnemyPreset(p, '一'.repeat(25))).toBe(p);
+    expect(addEnemyPreset(p, '一'.repeat(24)).enemyPresets).toContain('一'.repeat(24));
+  });
+
+  it('removes preset entries without touching existing Beat enemy tags', () => {
+    const p = makeSampleProject();
+    const removed = removeEnemyPreset(p, 'melee');
+    expect(removed.enemyPresets).toEqual(['RANGE', 'MID-BOSS', 'SNIPER', 'BOSS']);
+    expect(removed.beats[1].enemies.map((e) => e.name)).toEqual(['MELEE', 'RANGE', 'MID-BOSS']);
+    expect(p.enemyPresets).toEqual([...DEFAULT_ENEMY_PRESETS]);
+    expect(removeEnemyPreset(p, 'NOT-THERE')).toBe(p);
+    expect(removeEnemyPreset(p, '  ')).toBe(p);
+
+    const allGone = DEFAULT_ENEMY_PRESETS.reduce((cur, name) => removeEnemyPreset(cur, name), p);
+    expect(allGone.enemyPresets).toEqual([]);
+    expect(allGone.beats[1].enemies).toHaveLength(3);
+    expect(allGone.beats[11].enemies.map((e) => e.name)).toEqual(['BOSS']);
+  });
+});
+
+describe('tension control points', () => {
+  it('adds a point in sorted order, clamps to the timeline and rounds values', () => {
+    const p = makeBlankProject();
+    const res = must(addTensionPoint(p, 30000, 7.55));
+    expect(res.project.tension.points.map((pt) => pt.t)).toEqual([0, 30000, 60000, 120000]);
+    expect(res.project.tension.points[1]).toMatchObject({ t: 30000, v: 7.6 });
+    expect(res.project.tension.points[1].id).toBe(res.pointId);
+    expect(p.tension.points).toHaveLength(3);
+    const short = updateProject(p, (draft) => {
+      draft.tension.points = draft.tension.points.slice(0, 2);
+    });
+    const clamped = must(addTensionPoint(short, 200000, 150));
+    expect(clamped.project.tension.points[clamped.project.tension.points.length - 1]).toMatchObject({
+      t: 120000,
+      v: 10,
+    });
+    expect(addTensionPoint(p, 60000 + 99, 5)).toBeNull();
+    expect(addTensionPoint(p, 60050, 5)).toBeNull();
+  });
+
+  it('moves points within their neighbours and clamps tension', () => {
+    const p = makeBlankProject();
+    const mid = p.tension.points[1];
+    const moved = moveTensionPoint(p, mid.id, 70000, 7.55);
+    expect(moved.tension.points[1]).toMatchObject({ t: 70000, v: 7.6 });
+    const farRight = moveTensionPoint(p, mid.id, 999999, 123.4);
+    expect(farRight.tension.points[1]).toMatchObject({ t: 119900, v: 10 });
+    const farLeft = moveTensionPoint(p, mid.id, -500, -5);
+    expect(farLeft.tension.points[1]).toMatchObject({ t: 100, v: 0 });
+    expect(moveTensionPoint(p, mid.id, 60000, 3.5)).toBe(p);
+    expect(moveTensionPoint(p, 'missing', 1000, 10)).toBe(p);
+  });
+
+  it('removes points and ignores unknown ids', () => {
+    const p = makeBlankProject();
+    const id = p.tension.points[1].id;
+    const next = removeTensionPoint(p, id);
+    expect(next.tension.points.map((pt) => pt.t)).toEqual([0, 120000]);
+    expect(p.tension.points).toHaveLength(3);
+    expect(removeTensionPoint(p, 'missing')).toBe(p);
+  });
+
+  it('sets, normalizes and clears an optional event on one control point', () => {
+    const p = makeBlankProject();
+    const mid = p.tension.points[1];
+    const tagged = setTensionEvent(p, mid.id, '  首次   遭遇精英敌人  ');
+    expect(tagged.tension.points[1].event).toBe('首次 遭遇精英敌人');
+    expect(tagged.tension.points[0].event).toBeUndefined();
+    expect(setTensionEvent(tagged, mid.id, ' 首次 遭遇精英敌人 ')).toBe(tagged);
+    expect(setTensionEvent(p, 'missing', 'x')).toBe(p);
+    expect(setTensionEvent(p, mid.id, '一'.repeat(90)).tension.points[1].event).toBe('一'.repeat(80));
+    const cleared = setTensionEvent(tagged, mid.id, '   ');
+    expect(cleared.tension.points[1].event).toBeUndefined();
+    expect('event' in cleared.tension.points[1]).toBe(false);
+    expect(setTensionEvent(cleared, mid.id, '')).toBe(cleared);
+    expect(p.tension.points[1].event).toBeUndefined();
+  });
+
+  it('keeps a point event through moves, normalization, cloning and duration scaling', () => {
+    const p = makeBlankProject();
+    const mid = p.tension.points[1];
+    const tagged = setTensionEvent(p, mid.id, '取得钥匙');
+    const moved = moveTensionPoint(tagged, mid.id, 70000, 4.2);
+    expect(moved.tension.points[1]).toMatchObject({ t: 70000, v: 4.2, event: '取得钥匙' });
+    expect(normalizePointTimes(tagged.tension.points, 120000)[1].event).toBe('取得钥匙');
+    const added = must(addTensionPoint(tagged, 30000, 1)).project;
+    expect(added.tension.points.filter((pt) => pt.event === '取得钥匙')).toHaveLength(1);
+    const scaled = setDuration(tagged, 60000, 'scale');
+    expect(scaled.tension.points.find((pt) => pt.event === '取得钥匙')?.event).toBe('取得钥匙');
+    expect(tagged.tension.points[1].event).toBe('取得钥匙');
+  });
+
+  it('normalizes times: sorts, clamps and enforces the minimum gap', () => {
+    const points = [
+      { id: 'a', t: 9000, v: 1 },
+      { id: 'b', t: 5000, v: 2 },
+      { id: 'c', t: 5000, v: 3 },
+    ];
+    expect(normalizePointTimes(points, 10000).map((pt) => pt.t)).toEqual([5000, 5100, 9000]);
+    const crowd = Array.from({ length: 5 }, (_, i) => ({ id: `p${i}`, t: 0, v: i }));
+    expect(normalizePointTimes(crowd, 300).map((pt) => pt.t)).toEqual([0, 75, 150, 225, 300]);
+    expect(normalizePointTimes([], 1000)).toEqual([]);
+  });
+});
+
+describe('duration changes', () => {
+  it('extends only the final segments in extend mode', () => {
+    const p = makeSampleProject();
+    const next = setDuration(p, 600000, 'extend');
+    expect(next.durationMs).toBe(600000);
+    expect(next.beats).toHaveLength(13);
+    expect(next.beats[11].startMs).toBe(p.beats[11].startMs);
+    expect(next.beats[12]).toMatchObject({ startMs: 510306, endMs: 600000 });
+    expect(next.environments[3].endMs).toBe(600000);
+    expect(next.tension.points).toHaveLength(17);
+    expect(next.tension.points[16].t).toBe(528000);
+    expect(next).not.toBe(p);
+    expect(setDuration(p, 528000, 'extend')).toBe(p);
+  });
+
+  it('shrinks in extend mode and collapses later tension points onto the end', () => {
+    const p = makeBlankProject();
+    const next = setDuration(p, 100000, 'extend');
+    expect(next.durationMs).toBe(100000);
+    expect(next.beats[3]).toMatchObject({ startMs: 90000, endMs: 100000 });
+    expect(next.environments[0]).toMatchObject({ startMs: 0, endMs: 100000 });
+    expect(next.tension.points.map((pt) => [pt.t, pt.v])).toEqual([
+      [0, 0.8],
+      [60000, 3.5],
+      [100000, 0.8],
+    ]);
+    expect(() => setDuration(makeSampleProject(), 500000, 'extend')).toThrow('时长过短');
+  });
+
+  it('scales every layer proportionally in scale mode', () => {
+    const p = makeSampleProject();
+    const next = setDuration(p, 264000, 'scale');
+    expect(next.durationMs).toBe(264000);
+    expect(next.beats[0].startMs).toBe(0);
+    expect(next.beats[12].endMs).toBe(264000);
+    expect(next.beats[1].startMs).toBe(21406);
+    expect(next.beats[1].endMs).toBe(35105);
+    expect(next.environments[3].endMs).toBe(264000);
+    expect(next.environments[1].startMs).toBe(24545);
+    expect(next.tension.points).toHaveLength(17);
+    expect(next.tension.points[16]).toMatchObject({ t: 264000, v: 0 });
+    expect(next.tension.points[1].t).toBe(2283);
+  });
+
+  it('validates duration constraints', () => {
+    const p = makeSampleProject();
+    expect(() => setDuration(p, 999, 'extend')).toThrow('总时长不能小于 1 秒');
+    expect(() => setDuration(p, Number.NaN, 'extend')).toThrow('总时长无效');
+    expect(() => setDuration(p, 5000, 'scale')).toThrow('时长过短');
+    const blank = makeBlankProject();
+    expect(() => setDuration(blank, 100000, 'extend')).not.toThrow();
+    expect(() => setDuration(blank, 90249, 'extend')).toThrow('时长过短');
+    expect(() => setDuration(blank, 1000000, 'scale')).not.toThrow();
+  });
+});
+
+describe('snapping', () => {
+  it('snaps to beat boundaries, environment boundaries and the grid', () => {
+    const p = makeSampleProject();
+    expect(snapTimeMs(42900, p, { toleranceMs: 200 })).toBe(42811);
+    expect(snapTimeMs(42900, p, { toleranceMs: 200, excludeBeatBoundaryIndex: 1 })).toBe(43000);
+    expect(snapTimeMs(42900, p, { toleranceMs: 50 })).toBe(42900);
+    expect(snapTimeMs(49050, p, { toleranceMs: 60 })).toBe(49090);
+    expect(snapTimeMs(58800, p, { toleranceMs: 100 })).toBe(58794);
+    expect(snapTimeMs(58800, p, { toleranceMs: 100, excludePointId: 'pt-4' })).toBe(58800);
+  });
+
+  it('clamps to the timeline and honours zero or negative tolerance', () => {
+    const p = makeSampleProject();
+    expect(snapTimeMs(-50, p, { toleranceMs: 0 })).toBe(0);
+    expect(snapTimeMs(999999, p, { toleranceMs: 0 })).toBe(528000);
+    expect(snapTimeMs(42900, p, { toleranceMs: -1 })).toBe(42900);
+    const blank = makeBlankProject();
+    expect(snapTimeMs(61000, blank, { toleranceMs: 200 })).toBe(61000);
+    expect(snapTimeMs(62100, blank, { toleranceMs: 60 })).toBe(62100);
+  });
+});
+
+describe('update helpers', () => {
+  it('clone through updateBeat without sharing references', () => {
+    const p = makeBlankProject();
+    const next = updateBeat(p, p.beats[0].id, (b) => {
+      b.label = 'START';
+    });
+    expect(next.beats[0].label).toBe('START');
+    expect(next.beats[1]).not.toBe(p.beats[1]);
+    expect(p.beats[0].label).toBe('');
+  });
+});

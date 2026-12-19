@@ -1,0 +1,93 @@
+export type BeatKind = 'traversal' | 'combat' | 'custom';
+export type LabelLayout = 'auto' | 'horizontal' | 'vertical';
+
+export interface EnemyTag {
+  id: string;
+  name: string;
+  /** Optional wave/multiplier label, e.g. ×3. Rendered only when > 1. */
+  count?: number;
+}
+
+export interface Beat {
+  id: string;
+  startMs: number;
+  endMs: number;
+  kind: BeatKind;
+  label: string;
+  labelLayout: LabelLayout;
+  /** Optional fill override. When omitted, the kind default is used. */
+  color?: string;
+  enemies: EnemyTag[];
+  note?: string;
+}
+
+export interface EnvSegment {
+  id: string;
+  startMs: number;
+  endMs: number;
+  label: string;
+  color: string;
+}
+
+export interface TensionPoint {
+  id: string;
+  /** Time in milliseconds from the start of the level. */
+  t: number;
+  /** Emotion-metric value on the 0..10 scale. */
+  v: number;
+  /** Optional description of the event happening at this control point. */
+  event?: string;
+}
+
+/** Adjustable visual style of the tension curve, in SVG user units. */
+export type TensionStyleKey = 'strokeWidth' | 'pointRadius';
+
+export interface DisplayOptions {
+  showTitle: boolean;
+  showBeatCount: boolean;
+  showDuration: boolean;
+  /** Show a dashed vertical grid line every minute inside the plot area. */
+  showMinuteGrid: boolean;
+  /** Show the 0–10 numeric scale ticks in the left margin beside the beat plot. */
+  showMetricScale: boolean;
+}
+
+export interface Project {
+  /** v7 adds an optional event note to each control point; v1–v6 files are migrated on import. */
+  version: 7;
+  title: string;
+  durationMs: number;
+  /** Labels offered as shortcuts in the “add enemy” area. Existing Beat tags are independent. */
+  enemyPresets: string[];
+  environments: EnvSegment[];
+  beats: Beat[];
+  tension: {
+    /** Player-facing name of the metric, e.g. 紧张度 / 惊吓度 / 兴奋度. */
+    label: string;
+    points: TensionPoint[];
+    /** Tension curve stroke width; defaults to 5.5 when missing in older files. */
+    strokeWidth: number;
+    /** Tension control-point radius; defaults to 6.5 when missing in older files. */
+    pointRadius: number;
+  };
+  display: DisplayOptions;
+}
+
+export type Selection =
+  | { type: 'beat'; id: string }
+  | { type: 'env'; id: string }
+  | { type: 'point'; id: string }
+  | null;
+
+export type NotifyKind = 'info' | 'error';
+export type Notify = (message: string, kind?: NotifyKind) => void;
+
+export type ProjectUpdater = Project | ((current: Project) => Project);
+
+/** Transaction controls for a continuous interaction (dragging or typing). */
+export interface EditControls {
+  begin(): void;
+  live(updater: ProjectUpdater): void;
+  end(): void;
+  cancel(): void;
+}

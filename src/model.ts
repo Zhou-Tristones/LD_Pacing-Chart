@@ -1,0 +1,638 @@
+import { clamp } from './format';
+import { DEFAULT_ENEMY_PRESETS, ENEMY_NAME_MAX_LENGTH, findEnemyPresetIndex } from './enemies';
+import { newId } from './ids';
+import {
+  COLORS,
+  MIN_BEAT_MS,
+  MIN_DURATION_MS,
+  MIN_ENV_MS,
+  MIN_POINT_GAP_MS,
+  TENSION_STYLE_LIMITS,
+  gridStepMs,
+} from './layout';
+import {
+  DEFAULT_TENSION_LABEL,
+  TENSION_MAX,
+  normalizeTensionLabel,
+  normalizePointEvent,
+  roundTensionValue,
+} from './tension';
+import type {
+  Beat,
+  DisplayOptions,
+  EnemyTag,
+  EnvSegment,
+  Project,
+  TensionPoint,
+  TensionStyleKey,
+} from './types';
+
+export function cloneProject(project: Project): Project {
+  return {
+    ...project,
+    display: { ...project.display },
+    enemyPresets: [...project.enemyPresets],
+    environments: project.environments.map((e) => ({ ...e })),
+    beats: project.beats.map((b) => ({ ...b, enemies: b.enemies.map((e) => ({ ...e })) })),
+    tension: { ...project.tension, points: project.tension.points.map((p) => ({ ...p })) },
+  };
+}
+
+export function updateProject(project: Project, mutate: (draft: Project) => void): Project {
+  const next = cloneProject(project);
+  mutate(next);
+  return next;
+}
+
+export function updateBeat(project: Project, beatId: string, mutate: (beat: Beat) => void): Project {
+  const idx = project.beats.findIndex((b) => b.id === beatId);
+  if (idx < 0) return project;
+  const next = cloneProject(project);
+  mutate(next.beats[idx]);
+  return next;
+}
+
+export function updateEnv(project: Project, envId: string, mutate: (env: EnvSegment) => void): Project {
+  const idx = project.environments.findIndex((e) => e.id === envId);
+  if (idx < 0) return project;
+  const next = cloneProject(project);
+  mutate(next.environments[idx]);
+  return next;
+}
+
+/**
+ * Update one tension style value. Values are clamped to the supported range and snapped
+ * to the slider step, so imported and UI edits share the same invariants.
+ */
+export function setTensionStyle(project: Project, key: TensionStyleKey, value: number): Project {
+  if (!Number.isFinite(value)) return project;
+  const limits = TENSION_STYLE_LIMITS[key];
+  const snapped = Math.round(value / limits.step) * limits.step;
+  const nextValue = clamp(snapped, limits.min, limits.max);
+  if (project.tension[key] === nextValue) return project;
+  return updateProject(project, (draft) => {
+    draft.tension[key] = nextValue;
+  });
+}
+
+/** Rename the emotion metric. Curve points and style values stay untouched. */
+export function setTensionLabel(project: Project, rawLabel: string): Project {
+  const label = normalizeTensionLabel(rawLabel);
+  if (project.tension.label === label) return project;
+  return updateProject(project, (draft) => {
+    draft.tension.label = label;
+  });
+}
+
+/** Move the shared boundary between beats[boundaryIndex - 1] and beats[boundaryIndex]. */
+export function moveBeatBoundary(project: Project, boundaryIndex: number, timeMs: number): Project {
+  const beats = project.beats;
+  if (boundaryIndex <= 0 || boundaryIndex >= beats.length) return project;
+  const prev = beats[boundaryIndex - 1];
+  const nextBeat = beats[boundaryIndex];
+  const min = prev.startMs + MIN_BEAT_MS;
+  const max = nextBeat.endMs - MIN_BEAT_MS;
+  const t = clamp(Math.round(timeMs), min, Math.max(min, max));
+  if (t === prev.endMs && t === nextBeat.startMs) return project;
+  const next = cloneProject(project);
+  next.beats[boundaryIndex - 1].endMs = t;
+  next.beats[boundaryIndex].startMs = t;
+  return next;
+}
+
+export function moveEnvBoundary(project: Project, boundaryIndex: number, timeMs: number): Project {
+  const envs = project.environments;
+  if (boundaryIndex <= 0 || boundaryIndex >= envs.length) return project;
+  const prev = envs[boundaryIndex - 1];
+  const nextSeg = envs[boundaryIndex];
+  const min = prev.startMs + MIN_ENV_MS;
+  const max = nextSeg.endMs - MIN_ENV_MS;
+  const t = clamp(Math.round(timeMs), min, Math.max(min, max));
+  if (t === prev.endMs && t === nextSeg.startMs) return project;
+  const next = cloneProject(project);
+  next.environments[boundaryIndex - 1].endMs = t;
+  next.environments[boundaryIndex].startMs = t;
+  return next;
+}
+
+export function splitBeat(
+  project: Project,
+  beatId: string,
+  atMs: number,
+): { project: Project; newBeatId: string } | null {
+  const idx = project.beats.findIndex((b) => b.id === beatId);
+  if (idx < 0) return null;
+  const beat = project.beats[idx];
+  const at = Math.round(atMs);
+  if (at - beat.startMs < MIN_BEAT_MS || beat.endMs - at < MIN_BEAT_MS) return null;
+  const next = cloneProject(project);
+  const target = next.beats[idx];
+  const right: Beat = {
+    id: newId('beat'),
+    startMs: at,
+    endMs: target.endMs,
+    kind: target.kind,
+    label: '',
+    labelLayout: target.labelLayout,
+    enemies: [],
+  };
+  if (target.color) right.color = target.color;
+  target.endMs = at;
+  next.beats.splice(idx + 1, 0, right);
+  return { project: next, newBeatId: right.id };
+}
+
+export function splitEnv(
+  project: Project,
+  envId: string,
+  atMs: number,
+): { project: Project; newEnvId: string } | null {
+  const idx = project.environments.findIndex((e) => e.id === envId);
+  if (idx < 0) return null;
+  const env = project.environments[idx];
+  const at = Math.round(atMs);
+  if (at - env.startMs < MIN_ENV_MS || env.endMs - at < MIN_ENV_MS) return null;
+  const next = cloneProject(project);
+  const target = next.environments[idx];
+  const right: EnvSegment = {
+    id: newId('env'),
+    startMs: at,
+    endMs: target.endMs,
+    label: target.label,
+    color: target.color,
+  };
+  target.endMs = at;
+  next.environments.splice(idx + 1, 0, right);
+  return { project: next, newEnvId: right.id };
+}
+
+/** Merge a beat into its left neighbour (extends the left beat to the right). */
+export function mergeBeatLeft(project: Project, beatId: string): Project {
+  const idx = project.beats.findIndex((b) => b.id === beatId);
+  if (idx <= 0) return project;
+  const next = cloneProject(project);
+  const beat = next.beats[idx];
+  next.beats[idx - 1].endMs = beat.endMs;
+  next.beats.splice(idx, 1);
+  return next;
+}
+
+/** Merge a beat into its right neighbour (extends the right beat to the left). */
+export function mergeBeatRight(project: Project, beatId: string): Project {
+  const idx = project.beats.findIndex((b) => b.id === beatId);
+  if (idx < 0 || idx >= project.beats.length - 1) return project;
+  const next = cloneProject(project);
+  const beat = next.beats[idx];
+  next.beats[idx + 1].startMs = beat.startMs;
+  next.beats.splice(idx, 1);
+  return next;
+}
+
+/** Delete-key semantics: merge into left when possible, otherwise into right. */
+export function removeBeat(project: Project, beatId: string): Project {
+  const idx = project.beats.findIndex((b) => b.id === beatId);
+  if (idx < 0 || project.beats.length <= 1) return project;
+  return idx > 0 ? mergeBeatLeft(project, beatId) : mergeBeatRight(project, beatId);
+}
+
+export function mergeEnvLeft(project: Project, envId: string): Project {
+  const idx = project.environments.findIndex((e) => e.id === envId);
+  if (idx <= 0) return project;
+  const next = cloneProject(project);
+  const env = next.environments[idx];
+  next.environments[idx - 1].endMs = env.endMs;
+  next.environments.splice(idx, 1);
+  return next;
+}
+
+export function mergeEnvRight(project: Project, envId: string): Project {
+  const idx = project.environments.findIndex((e) => e.id === envId);
+  if (idx < 0 || idx >= project.environments.length - 1) return project;
+  const next = cloneProject(project);
+  const env = next.environments[idx];
+  next.environments[idx + 1].startMs = env.startMs;
+  next.environments.splice(idx, 1);
+  return next;
+}
+
+export function removeEnv(project: Project, envId: string): Project {
+  const idx = project.environments.findIndex((e) => e.id === envId);
+  if (idx < 0 || project.environments.length <= 1) return project;
+  return idx > 0 ? mergeEnvLeft(project, envId) : mergeEnvRight(project, envId);
+}
+
+function normalizeCount(count: number | undefined): number | undefined {
+  if (count === undefined || !Number.isFinite(count)) return undefined;
+  const rounded = Math.round(count);
+  return rounded > 1 ? rounded : undefined;
+}
+
+export function addEnemyTag(project: Project, beatId: string, rawName: string, count?: number): Project {
+  const name = rawName.trim();
+  if (!name) return project;
+  const beat = project.beats.find((b) => b.id === beatId);
+  if (!beat) return project;
+  if (beat.enemies.some((e) => e.name.toLowerCase() === name.toLowerCase())) return project;
+  const tag: EnemyTag = { id: newId('enemy'), name };
+  const n = normalizeCount(count);
+  if (n !== undefined) tag.count = n;
+  return updateBeat(project, beatId, (b) => {
+    b.enemies.push(tag);
+  });
+}
+
+/** Add a custom enemy label to the reusable preset library (case-insensitive, no duplicates). */
+export function addEnemyPreset(project: Project, rawName: string): Project {
+  const name = rawName.trim();
+  if (!name || Array.from(name).length > ENEMY_NAME_MAX_LENGTH) return project;
+  if (findEnemyPresetIndex(project.enemyPresets, name) >= 0) return project;
+  return updateProject(project, (draft) => {
+    draft.enemyPresets.push(name);
+  });
+}
+
+/** Remove one label from the preset library only; existing Beat enemy tags are untouched. */
+export function removeEnemyPreset(project: Project, rawName: string): Project {
+  const idx = findEnemyPresetIndex(project.enemyPresets, rawName);
+  if (idx < 0) return project;
+  return updateProject(project, (draft) => {
+    draft.enemyPresets.splice(idx, 1);
+  });
+}
+
+export function updateEnemyTag(
+  project: Project,
+  beatId: string,
+  tagId: string,
+  patch: { name?: string; count?: number | undefined },
+): Project {
+  return updateBeat(project, beatId, (b) => {
+    const tag = b.enemies.find((e) => e.id === tagId);
+    if (!tag) return;
+    if (patch.name !== undefined) tag.name = patch.name;
+    if ('count' in patch) {
+      const n = normalizeCount(patch.count);
+      if (n === undefined) delete tag.count;
+      else tag.count = n;
+    }
+  });
+}
+
+export function removeEnemyTag(project: Project, beatId: string, tagId: string): Project {
+  return updateBeat(project, beatId, (b) => {
+    b.enemies = b.enemies.filter((e) => e.id !== tagId);
+  });
+}
+
+export function moveEnemyTag(project: Project, beatId: string, tagId: string, direction: -1 | 1): Project {
+  return updateBeat(project, beatId, (b) => {
+    const idx = b.enemies.findIndex((e) => e.id === tagId);
+    const swap = idx + direction;
+    if (idx < 0 || swap < 0 || swap >= b.enemies.length) return;
+    const tmp = b.enemies[idx];
+    b.enemies[idx] = b.enemies[swap];
+    b.enemies[swap] = tmp;
+  });
+}
+
+/**
+ * Clamp tension control points into the timeline and enforce a minimum gap.
+ * Points stay sorted by time; values are untouched.
+ */
+export function normalizePointTimes(points: TensionPoint[], durationMs: number): TensionPoint[] {
+  if (points.length === 0) return [];
+  const sorted = [...points].sort((a, b) => a.t - b.t);
+  let gap = MIN_POINT_GAP_MS;
+  const n = sorted.length;
+  if ((n - 1) * gap > durationMs) {
+    gap = n > 1 ? Math.max(1, Math.floor(durationMs / (n - 1))) : 0;
+  }
+  let cursor = 0;
+  return sorted.map((p, i) => {
+    const maxAllowed = durationMs - (n - 1 - i) * gap;
+    const t = clamp(Math.round(p.t), cursor, Math.max(cursor, maxAllowed));
+    cursor = t + gap;
+    return { ...p, t };
+  });
+}
+
+export function moveTensionPoint(project: Project, pointId: string, tMs: number, v: number): Project {
+  const idx = project.tension.points.findIndex((p) => p.id === pointId);
+  if (idx < 0) return project;
+  const pts = project.tension.points;
+  const lower = idx === 0 ? 0 : pts[idx - 1].t + MIN_POINT_GAP_MS;
+  const upper = idx === pts.length - 1 ? project.durationMs : pts[idx + 1].t - MIN_POINT_GAP_MS;
+  let t: number;
+  if (lower <= upper) {
+    t = clamp(Math.round(tMs), lower, upper);
+  } else {
+    const fallbackLower = idx === 0 ? 0 : pts[idx - 1].t;
+    const fallbackUpper = idx === pts.length - 1 ? project.durationMs : pts[idx + 1].t;
+    t = clamp(Math.round(tMs), fallbackLower, fallbackUpper);
+  }
+  const nextV = roundTensionValue(clamp(v, 0, TENSION_MAX));
+  if (t === pts[idx].t && nextV === pts[idx].v) return project;
+  const next = cloneProject(project);
+  next.tension.points[idx].t = t;
+  next.tension.points[idx].v = nextV;
+  return next;
+}
+
+export function addTensionPoint(
+  project: Project,
+  tMs: number,
+  v: number,
+): { project: Project; pointId: string } | null {
+  const t = clamp(Math.round(tMs), 0, project.durationMs);
+  const existing = project.tension.points;
+  if (existing.some((p) => Math.abs(p.t - t) < MIN_POINT_GAP_MS)) return null;
+  const point: TensionPoint = { id: newId('pt'), t, v: roundTensionValue(clamp(v, 0, TENSION_MAX)) };
+  const next = cloneProject(project);
+  const points = next.tension.points;
+  let insertAt = points.findIndex((p) => p.t > t);
+  if (insertAt < 0) insertAt = points.length;
+  points.splice(insertAt, 0, point);
+  return { project: next, pointId: point.id };
+}
+
+export function removeTensionPoint(project: Project, pointId: string): Project {
+  if (!project.tension.points.some((p) => p.id === pointId)) return project;
+  const next = cloneProject(project);
+  next.tension.points = next.tension.points.filter((p) => p.id !== pointId);
+  return next;
+}
+
+/** Set or clear the optional event note attached to one control point. */
+export function setTensionEvent(project: Project, pointId: string, rawEvent: string): Project {
+  const point = project.tension.points.find((p) => p.id === pointId);
+  if (!point) return project;
+  const event = normalizePointEvent(rawEvent);
+  if (event === (point.event ?? '')) return project;
+  return updateProject(project, (draft) => {
+    const target = draft.tension.points.find((p) => p.id === pointId);
+    if (!target) return;
+    if (event) target.event = event;
+    else delete target.event;
+  });
+}
+
+export type DurationMode = 'scale' | 'extend';
+
+/**
+ * Change the total duration.
+ * - scale: every layer is scaled proportionally.
+ * - extend: only the last beat / last environment segment changes; tension
+ *   points beyond the new end collapse into the new endpoint.
+ */
+export function setDuration(project: Project, newDurationMs: number, mode: DurationMode): Project {
+  const old = project.durationMs;
+  if (!Number.isFinite(newDurationMs)) throw new Error('总时长无效');
+  const newDuration = Math.round(newDurationMs);
+  if (newDuration === old) return project;
+  if (newDuration < MIN_DURATION_MS) throw new Error('总时长不能小于 1 秒');
+
+  if (mode === 'scale') {
+    let minDuration = MIN_DURATION_MS;
+    for (const b of project.beats) {
+      const len = b.endMs - b.startMs;
+      if (len > 0) minDuration = Math.max(minDuration, Math.ceil((MIN_BEAT_MS / len) * old));
+    }
+    for (const e of project.environments) {
+      const len = e.endMs - e.startMs;
+      if (len > 0) minDuration = Math.max(minDuration, Math.ceil((MIN_ENV_MS / len) * old));
+    }
+    const nPts = project.tension.points.length;
+    if (nPts > 1) minDuration = Math.max(minDuration, (nPts - 1) * MIN_POINT_GAP_MS + 1000);
+    if (newDuration < minDuration) {
+      throw new Error('时长过短：等比缩放后会有分段小于最小长度，请先合并分段或减少时长跨度');
+    }
+    const next = cloneProject(project);
+    const factor = newDuration / old;
+    const scale = (t: number) => Math.round(t * factor);
+    next.durationMs = newDuration;
+    for (const b of next.beats) {
+      b.startMs = scale(b.startMs);
+      b.endMs = scale(b.endMs);
+    }
+    next.beats[0].startMs = 0;
+    next.beats[next.beats.length - 1].endMs = newDuration;
+    for (const e of next.environments) {
+      e.startMs = scale(e.startMs);
+      e.endMs = scale(e.endMs);
+    }
+    next.environments[0].startMs = 0;
+    next.environments[next.environments.length - 1].endMs = newDuration;
+    for (let i = 1; i < next.beats.length; i++) {
+      if (next.beats[i].endMs - next.beats[i].startMs < MIN_BEAT_MS) {
+        throw new Error('时长过短：缩放后有 beat 小于最小长度，请先合并分段');
+      }
+    }
+    for (let i = 1; i < next.environments.length; i++) {
+      if (next.environments[i].endMs - next.environments[i].startMs < MIN_ENV_MS) {
+        throw new Error('时长过短：缩放后有环境段小于最小长度，请先合并分段');
+      }
+    }
+    next.tension.points = normalizePointTimes(
+      next.tension.points.map((p) => ({ ...p, t: clamp(scale(p.t), 0, newDuration) })),
+      newDuration,
+    );
+    return next;
+  }
+
+  // extend / shrink: only the final beat and final environment segment change.
+  const lastBeat = project.beats[project.beats.length - 1];
+  const lastEnv = project.environments[project.environments.length - 1];
+  const minEnd = Math.max(
+    MIN_DURATION_MS,
+    lastBeat.startMs + MIN_BEAT_MS,
+    lastEnv.startMs + MIN_ENV_MS,
+  );
+  if (newDuration < minEnd) {
+    throw new Error('时长过短：最后一段 beat 或环境段不能小于最小长度');
+  }
+  const next = cloneProject(project);
+  next.durationMs = newDuration;
+  next.beats[next.beats.length - 1].endMs = newDuration;
+  next.environments[next.environments.length - 1].endMs = newDuration;
+
+  const oldPts = next.tension.points;
+  if (newDuration < old) {
+    const kept = oldPts.filter((p) => p.t < newDuration);
+    const beyond = oldPts.filter((p) => p.t >= newDuration);
+    if (beyond.length > 0) {
+      const last = beyond[beyond.length - 1];
+      kept.push({ id: last.id, t: newDuration, v: last.v });
+    }
+    next.tension.points = normalizePointTimes(kept, newDuration);
+  }
+  return next;
+}
+
+export interface SnapOptions {
+  toleranceMs: number;
+  excludeBeatBoundaryIndex?: number;
+  excludeEnvBoundaryIndex?: number;
+  excludePointId?: string;
+}
+
+/**
+ * Snap a raw time to the nearest timeline boundary, tension point, or grid line.
+ * Returns the clamped raw time when nothing is within tolerance (or tolerance <= 0).
+ */
+export function snapTimeMs(rawMs: number, project: Project, opts: SnapOptions): number {
+  const d = project.durationMs;
+  const clampedRaw = clamp(rawMs, 0, d);
+  if (!(opts.toleranceMs > 0)) return clampedRaw;
+  let best: number | null = null;
+  let bestDist = Infinity;
+  const consider = (time: number) => {
+    if (!Number.isFinite(time)) return;
+    const t = clamp(time, 0, d);
+    const dist = Math.abs(t - clampedRaw);
+    if (dist < bestDist) {
+      best = t;
+      bestDist = dist;
+    }
+  };
+  for (let i = 1; i < project.beats.length; i++) {
+    if (opts.excludeBeatBoundaryIndex === i) continue;
+    consider(project.beats[i].startMs);
+  }
+  for (let i = 1; i < project.environments.length; i++) {
+    if (opts.excludeEnvBoundaryIndex === i) continue;
+    consider(project.environments[i].startMs);
+  }
+  for (const p of project.tension.points) {
+    if (opts.excludePointId === p.id) continue;
+    consider(p.t);
+  }
+  const grid = gridStepMs(d);
+  const gridTime = Math.round(clampedRaw / grid) * grid;
+  if (gridTime >= 0 && gridTime <= d) consider(gridTime);
+  if (best !== null && bestDist <= opts.toleranceMs + 1e-6) return best;
+  return clampedRaw;
+}
+
+const SAMPLE_BOUNDARIES = [
+  0, 42811, 70210, 83338, 107883, 128432, 163252, 187797, 225470, 243165, 340774, 358469, 510306,
+  528000,
+];
+
+const SAMPLE_BEATS: Array<{
+  kind: Beat['kind'];
+  label: string;
+  enemies: string[];
+}> = [
+  { kind: 'traversal', label: 'RIDE', enemies: [] },
+  { kind: 'combat', label: '', enemies: ['MELEE', 'RANGE', 'MID-BOSS'] },
+  { kind: 'traversal', label: 'RUN', enemies: [] },
+  { kind: 'combat', label: '', enemies: ['MELEE', 'RANGE'] },
+  { kind: 'traversal', label: 'PLATFORMING', enemies: [] },
+  { kind: 'combat', label: '', enemies: ['MELEE', 'RANGE'] },
+  { kind: 'traversal', label: 'PLATFORMING', enemies: [] },
+  { kind: 'combat', label: '', enemies: ['MELEE', 'RANGE', 'MID-BOSS'] },
+  { kind: 'traversal', label: 'RUN', enemies: [] },
+  { kind: 'combat', label: 'WAVE DEFENCE', enemies: ['MELEE', 'RANGE', 'SNIPER'] },
+  { kind: 'traversal', label: 'RUN', enemies: [] },
+  { kind: 'combat', label: 'BOSS ARENA', enemies: ['BOSS'] },
+  { kind: 'traversal', label: 'EPILOGUE', enemies: [] },
+];
+
+/** Reconstructed from the reference pacing chart: 13 beats, 8'48", four environments. */
+export function makeSampleProject(): Project {
+  const beats: Beat[] = SAMPLE_BEATS.map((spec, i) => ({
+    id: `beat-${i + 1}`,
+    startMs: SAMPLE_BOUNDARIES[i],
+    endMs: SAMPLE_BOUNDARIES[i + 1],
+    kind: spec.kind,
+    label: spec.label,
+    labelLayout: 'auto',
+    enemies: spec.enemies.map((name, j) => ({ id: `enemy-${i + 1}-${j + 1}`, name })),
+  }));
+  const environments: EnvSegment[] = [
+    { id: 'env-1', startMs: 0, endMs: 49090, label: 'OUTDOOR', color: COLORS.outdoor },
+    { id: 'env-2', startMs: 49090, endMs: 163252, label: 'CAVE', color: COLORS.cave },
+    { id: 'env-3', startMs: 163252, endMs: 358469, label: 'OUTDOOR', color: COLORS.outdoor },
+    { id: 'env-4', startMs: 358469, endMs: 528000, label: 'CAVE', color: COLORS.cave },
+  ];
+  const curve: Array<[number, number]> = [
+    [0, 0.1],
+    [4566, 0.1],
+    [47834, 0.4],
+    [58794, 1.5],
+    [81854, 0.4],
+    [102175, 2.4],
+    [127690, 0.4],
+    [161254, 2.8],
+    [184486, 1.6],
+    [218563, 3.3],
+    [275530, 0.7],
+    [332840, 4.1],
+    [367088, 0.7],
+    [435814, 4.1],
+    [458361, 6.3],
+    [503912, 9.3],
+    [528000, 0],
+  ];
+  const display: DisplayOptions = {
+    showTitle: false,
+    showBeatCount: true,
+    showDuration: true,
+    showMinuteGrid: true,
+    showMetricScale: true,
+  };
+  return {
+    version: 7,
+    title: '关卡节奏示例',
+    durationMs: 528000,
+    enemyPresets: [...DEFAULT_ENEMY_PRESETS],
+    environments,
+    beats,
+    tension: {
+      label: DEFAULT_TENSION_LABEL,
+      points: curve.map(([t, v], i) => ({ id: `pt-${i + 1}`, t, v })),
+      strokeWidth: TENSION_STYLE_LIMITS.strokeWidth.default,
+      pointRadius: TENSION_STYLE_LIMITS.pointRadius.default,
+    },
+    display,
+  };
+}
+
+/** A clean starting point: 2 minutes, 4 alternating beats, one environment, a gentle curve. */
+export function makeBlankProject(): Project {
+  const ids = [newId('beat'), newId('beat'), newId('beat'), newId('beat')];
+  const envId = newId('env');
+  const p0 = newId('pt');
+  const p1 = newId('pt');
+  const p2 = newId('pt');
+  return {
+    version: 7,
+    title: '未命名关卡',
+    durationMs: 120000,
+    enemyPresets: [...DEFAULT_ENEMY_PRESETS],
+    environments: [{ id: envId, startMs: 0, endMs: 120000, label: 'OUTDOOR', color: COLORS.outdoor }],
+    beats: [
+      { id: ids[0], startMs: 0, endMs: 30000, kind: 'traversal', label: '', labelLayout: 'auto', enemies: [] },
+      { id: ids[1], startMs: 30000, endMs: 60000, kind: 'combat', label: '', labelLayout: 'auto', enemies: [] },
+      { id: ids[2], startMs: 60000, endMs: 90000, kind: 'traversal', label: '', labelLayout: 'auto', enemies: [] },
+      { id: ids[3], startMs: 90000, endMs: 120000, kind: 'combat', label: '', labelLayout: 'auto', enemies: [] },
+    ],
+    tension: {
+      label: DEFAULT_TENSION_LABEL,
+      points: [
+        { id: p0, t: 0, v: 0.8 },
+        { id: p1, t: 60000, v: 3.5 },
+        { id: p2, t: 120000, v: 0.8 },
+      ],
+      strokeWidth: TENSION_STYLE_LIMITS.strokeWidth.default,
+      pointRadius: TENSION_STYLE_LIMITS.pointRadius.default,
+    },
+    display: {
+      showTitle: false,
+      showBeatCount: true,
+      showDuration: true,
+      showMinuteGrid: true,
+      showMetricScale: true,
+    },
+  };
+}

@@ -1,0 +1,359 @@
+import { describe, expect, it } from 'vitest';
+import { makeSampleProject } from './model';
+import { parseProject, tryParseProject } from './validate';
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function expectInvalid(mutate: (draft: Record<string, any>) => void): void {
+  const draft = clone(makeSampleProject()) as Record<string, any>;
+  mutate(draft);
+  expect(() => parseProject(draft)).toThrow('项目文件格式错误');
+}
+
+describe('project import validation', () => {
+  it('round-trips the sample project losslessly', () => {
+    const sample = makeSampleProject();
+    expect(parseProject(clone(sample))).toEqual(sample);
+    expect(tryParseProject(clone(sample))).toEqual(sample);
+  });
+
+  it('normalizes a minimal project and fills defaults', () => {
+    const parsed = parseProject({
+      version: 1,
+      durationMs: 10000,
+      beats: [{ startMs: 0, endMs: 10000 }],
+      environments: [{ startMs: 0, endMs: 10000 }],
+    });
+    expect(parsed.version).toBe(7);
+    expect(parsed.title).toBe('未命名关卡');
+    expect(parsed.beats[0]).toMatchObject({
+      startMs: 0,
+      endMs: 10000,
+      kind: 'traversal',
+      label: '',
+      labelLayout: 'auto',
+      enemies: [],
+    });
+    expect(parsed.beats[0].id).toBeTruthy();
+    expect(parsed.environments[0]).toMatchObject({ startMs: 0, endMs: 10000, label: '', color: '#dbe2ea' });
+    expect(parsed.environments[0].id).toBeTruthy();
+    expect(parsed.tension.points).toEqual([]);
+    expect(parsed.tension.strokeWidth).toBe(5.5);
+    expect(parsed.tension.pointRadius).toBe(6.5);
+    expect(parsed.tension.label).toBe('紧张度');
+    expect(parsed.display).toEqual({
+      showTitle: false,
+      showBeatCount: true,
+      showDuration: true,
+      showMinuteGrid: true,
+      showMetricScale: true,
+    });
+  });
+
+  it('defaults minute grid on for older files that lack the setting', () => {
+    const draft = clone(makeSampleProject());
+    delete (draft.display as Partial<typeof draft.display>).showMinuteGrid;
+    expect(parseProject(draft).display.showMinuteGrid).toBe(true);
+
+    const parsed = parseProject({
+      version: 1,
+      durationMs: 10000,
+      beats: [{ startMs: 0, endMs: 10000 }],
+      environments: [{ startMs: 0, endMs: 10000 }],
+      display: { showTitle: true, showBeatCount: false },
+    });
+    expect(parsed.display).toEqual({
+      showTitle: true,
+      showBeatCount: false,
+      showDuration: true,
+      showMinuteGrid: true,
+      showMetricScale: true,
+    });
+  });
+
+  it('defaults the tension style for older files and snaps custom values', () => {
+    const draft = clone(makeSampleProject());
+    delete (draft.tension as Partial<typeof draft.tension>).strokeWidth;
+    delete (draft.tension as Partial<typeof draft.tension>).pointRadius;
+    const parsed = parseProject(draft);
+    expect(parsed.tension.strokeWidth).toBe(5.5);
+    expect(parsed.tension.pointRadius).toBe(6.5);
+
+    draft.tension.strokeWidth = 8.26;
+    draft.tension.pointRadius = 11.26;
+    const custom = parseProject(draft);
+    expect(custom.tension.strokeWidth).toBe(8.5);
+    expect(custom.tension.pointRadius).toBe(11.5);
+  });
+
+  it('rejects invalid tension style values', () => {
+    expectInvalid((d) => { d.tension.strokeWidth = 1; });
+    expectInvalid((d) => { d.tension.strokeWidth = 10.1; });
+    expectInvalid((d) => { d.tension.strokeWidth = 11; });
+    expectInvalid((d) => { d.tension.strokeWidth = 17; });
+    expectInvalid((d) => { d.tension.strokeWidth = 'thick'; });
+    expectInvalid((d) => { d.tension.pointRadius = 2; });
+    expectInvalid((d) => { d.tension.pointRadius = 12.1; });
+    expectInvalid((d) => { d.tension.pointRadius = 13; });
+    expectInvalid((d) => { d.tension.pointRadius = 21; });
+    expectInvalid((d) => { d.tension.pointRadius = null; });
+    expectInvalid((d) => { d.tension = []; });
+  });
+
+  it('caps legacy tension style values in version 2 files', () => {
+    const legacy = clone(makeSampleProject()) as Record<string, any>;
+    legacy.version = 2;
+    legacy.tension.strokeWidth = 16;
+    legacy.tension.pointRadius = 20;
+    const migrated = parseProject(legacy);
+    expect(migrated.version).toBe(7);
+    expect(migrated.tension.strokeWidth).toBe(10);
+    expect(migrated.tension.pointRadius).toBe(12);
+
+    const inRange = clone(makeSampleProject()) as Record<string, any>;
+    inRange.version = 2;
+    inRange.tension.strokeWidth = 9.26;
+    inRange.tension.pointRadius = 11.26;
+    const parsed = parseProject(inRange);
+    expect(parsed.tension.strokeWidth).toBe(9.5);
+    expect(parsed.tension.pointRadius).toBe(11.5);
+
+    expectInvalid((d) => { d.version = 2; d.tension.strokeWidth = 16.1; });
+    expectInvalid((d) => { d.version = 2; d.tension.strokeWidth = 1.9; });
+    expectInvalid((d) => { d.version = 2; d.tension.pointRadius = 20.1; });
+    expectInvalid((d) => { d.version = 2; d.tension.pointRadius = 2.9; });
+  });
+
+  it('defaults and validates the emotion metric label', () => {
+    const draft = clone(makeSampleProject());
+    delete (draft.tension as Partial<typeof draft.tension>).label;
+    expect(parseProject(draft).tension.label).toBe('紧张度');
+
+    const parsedLegacy = parseProject({
+      version: 1,
+      durationMs: 10000,
+      beats: [{ startMs: 0, endMs: 10000 }],
+      environments: [{ startMs: 0, endMs: 10000 }],
+      tension: { points: [] },
+    });
+    expect(parsedLegacy.tension.label).toBe('紧张度');
+
+    const renamed = clone(makeSampleProject());
+    renamed.tension.label = '  惊吓   峰值 ';
+    expect(parseProject(renamed).tension.label).toBe('惊吓 峰值');
+
+    expectInvalid((d) => { d.tension.label = 5; });
+    expectInvalid((d) => { d.tension.label = '   '; });
+    expectInvalid((d) => { d.tension.label = '一'.repeat(21); });
+  });
+
+  it('migrates version 1 tension values from 0–100 to 0–10', () => {
+    const sample = makeSampleProject();
+    const legacy = {
+      ...clone(sample),
+      version: 1,
+      tension: {
+        ...sample.tension,
+        points: sample.tension.points.map((point) => ({ ...point, v: point.v * 10 })),
+      },
+    };
+    delete (legacy.tension as Partial<typeof legacy.tension>).label;
+    expect(parseProject(legacy)).toEqual(sample);
+  });
+
+  it('repairs duplicate ids and sorts layers by time', () => {
+    const draft = clone(makeSampleProject());
+    draft.beats.reverse();
+    draft.beats[0].id = 'same';
+    draft.beats[1].id = 'same';
+    draft.environments.reverse();
+    draft.environments[0].id = 'env-same';
+    draft.environments[1].id = 'env-same';
+    draft.tension.points.reverse();
+    draft.tension.points[0].id = '';
+    draft.tension.points[1].id = '';
+    draft.tension.points[0].v = 9.34;
+    const parsed = parseProject(draft);
+    expect(parsed.beats[0].startMs).toBe(0);
+    expect(new Set(parsed.beats.map((b) => b.id)).size).toBe(13);
+    expect(new Set(parsed.environments.map((e) => e.id)).size).toBe(4);
+    expect(parsed.environments[0].startMs).toBe(0);
+    expect(parsed.tension.points.map((p) => p.t)).toEqual([...parsed.tension.points.map((p) => p.t)].sort((a, b) => a - b));
+    expect(parsed.tension.points[0].v).toBe(0.1);
+    expect(parsed.tension.points[16].v).toBe(9.3);
+    expect(new Set(parsed.tension.points.map((p) => p.id)).size).toBe(17);
+  });
+
+  it('rejects unsupported versions and malformed roots', () => {
+    expectInvalid((d) => { d.version = 8; });
+    expectInvalid((d) => { d.version = '2'; });
+    expectInvalid((d) => { d.durationMs = 0; });
+    expectInvalid((d) => { d.beats = []; });
+    expectInvalid((d) => { d.environments = []; });
+  });
+
+  it('drops the legacy showAxes option and writes version 7', () => {
+    for (const version of [3, 4, 5, 6, 7]) {
+      const legacy = clone(makeSampleProject()) as Record<string, any>;
+      legacy.version = version;
+      legacy.display.showAxes = version === 3 ? false : true;
+      const parsed = parseProject(legacy);
+      expect(parsed.version).toBe(7);
+      expect('showAxes' in parsed.display).toBe(false);
+      expect(parsed.display).toEqual({
+        showTitle: false,
+        showBeatCount: true,
+        showDuration: true,
+        showMinuteGrid: true,
+        showMetricScale: true,
+      });
+    }
+    const minimal = parseProject({
+      version: 3,
+      durationMs: 10000,
+      beats: [{ startMs: 0, endMs: 10000 }],
+      environments: [{ startMs: 0, endMs: 10000 }],
+      display: { showAxes: false },
+    });
+    expect(minimal.version).toBe(7);
+    expect('showAxes' in minimal.display).toBe(false);
+    expect(minimal.display.showMinuteGrid).toBe(true);
+    expect(minimal.display.showMetricScale).toBe(true);
+  });
+
+  it('defaults the metric scale on for older files and keeps an explicit off choice', () => {
+    const legacy = clone(makeSampleProject()) as Record<string, any>;
+    legacy.version = 4;
+    delete legacy.display.showMetricScale;
+    const parsed = parseProject(legacy);
+    expect(parsed.version).toBe(7);
+    expect(parsed.display.showMetricScale).toBe(true);
+
+    legacy.display.showMetricScale = false;
+    const parsedOff = parseProject(legacy);
+    expect(parsedOff.version).toBe(7);
+    expect(parsedOff.display.showMetricScale).toBe(false);
+
+    const minimal = parseProject({
+      version: 1,
+      durationMs: 10000,
+      beats: [{ startMs: 0, endMs: 10000 }],
+      environments: [{ startMs: 0, endMs: 10000 }],
+    });
+    expect(minimal.display.showMetricScale).toBe(true);
+  });
+
+  it('fills the default enemy presets for older files and normalizes custom lists', () => {
+    const legacy = clone(makeSampleProject()) as Record<string, any>;
+    legacy.version = 5;
+    delete legacy.enemyPresets;
+    const parsed = parseProject(legacy);
+    expect(parsed.version).toBe(7);
+    expect(parsed.enemyPresets).toEqual(['MELEE', 'RANGE', 'MID-BOSS', 'SNIPER', 'BOSS']);
+
+    const minimal = parseProject({
+      version: 1,
+      durationMs: 10000,
+      beats: [{ startMs: 0, endMs: 10000 }],
+      environments: [{ startMs: 0, endMs: 10000 }],
+    });
+    expect(minimal.enemyPresets).toEqual(['MELEE', 'RANGE', 'MID-BOSS', 'SNIPER', 'BOSS']);
+
+    const custom = clone(makeSampleProject()) as Record<string, any>;
+    custom.enemyPresets = ['  Zombie ', 'archer', 'ARCHER', '', 'Boss'];
+    expect(() => parseProject(custom)).toThrow('enemyPresets[3] 不能为空');
+    custom.enemyPresets = ['  Zombie ', 'archer', 'ARCHER', 'Boss'];
+    expect(parseProject(custom).enemyPresets).toEqual(['Zombie', 'archer', 'Boss']);
+    custom.enemyPresets = [];
+    expect(parseProject(custom).enemyPresets).toEqual([]);
+  });
+
+  it('rejects malformed enemy preset libraries', () => {
+    expectInvalid((d) => { d.enemyPresets = 'MELEE'; });
+    expectInvalid((d) => { d.enemyPresets = [42]; });
+    expectInvalid((d) => { d.enemyPresets = ['   ']; });
+    expectInvalid((d) => { d.enemyPresets = ['一'.repeat(25)]; });
+  });
+
+  it('imports trimmed point events, drops empty ones and migrates older files to version 7', () => {
+    const draft = clone(makeSampleProject());
+    draft.tension.points[1].event = '  首次   遭遇精英敌人  ';
+    draft.tension.points[2].event = '   ';
+    const parsed = parseProject(draft);
+    expect(parsed.version).toBe(7);
+    expect(parsed.tension.points[1].event).toBe('首次 遭遇精英敌人');
+    expect('event' in parsed.tension.points[2]).toBe(false);
+
+    const older = clone(makeSampleProject()) as Record<string, any>;
+    older.version = 6;
+    const migrated = parseProject(older);
+    expect(migrated.version).toBe(7);
+    expect(migrated.tension.points.every((p) => !('event' in p))).toBe(true);
+  });
+
+  it('rejects invalid point event values', () => {
+    expectInvalid((d) => { d.tension.points[0].event = 42; });
+    expectInvalid((d) => { d.tension.points[0].event = null; });
+    expectInvalid((d) => { d.tension.points[0].event = ['x']; });
+    expectInvalid((d) => { d.tension.points[0].event = '一'.repeat(81); });
+    const max = clone(makeSampleProject());
+    max.tension.points[0].event = '一'.repeat(80);
+    expect(parseProject(max).tension.points[0].event).toBe('一'.repeat(80));
+  });
+
+  it('rejects gaps, overlaps and invalid beat/environment fields', () => {
+    expectInvalid((d) => { d.beats[1].startMs += 1; });
+    expectInvalid((d) => { d.beats[0].endMs = 0; });
+    expectInvalid((d) => { d.beats[0].kind = 'boss'; });
+    expectInvalid((d) => { d.beats[0].labelLayout = 'diagonal'; });
+    expectInvalid((d) => { d.beats[0].color = 'red'; });
+    expectInvalid((d) => { d.beats[0].enemies = 'MELEE'; });
+    expectInvalid((d) => { d.beats[0].enemies = [{ name: '  ' }]; });
+    expectInvalid((d) => { d.beats[0].enemies = [{ name: 'X', count: '3' }]; });
+    expectInvalid((d) => { d.beats[0].endMs = d.durationMs; });
+    expectInvalid((d) => { d.environments[1].startMs -= 1; });
+    expectInvalid((d) => { d.environments[0].color = '#fff'; });
+    expectInvalid((d) => { d.environments[1].endMs = 1; });
+    expectInvalid((d) => { d.beats = 'nope'; });
+    expectInvalid((d) => { d.environments = {}; });
+  });
+
+  it('rejects invalid tension points', () => {
+    expectInvalid((d) => { d.tension.points = {}; });
+    expectInvalid((d) => { d.tension.points[0].t = -1; });
+    expectInvalid((d) => { d.tension.points[0].t = d.durationMs + 1; });
+    expectInvalid((d) => { d.tension.points[0].v = 10.1; });
+    expectInvalid((d) => { d.tension.points[0].v = -0.1; });
+    expectInvalid((d) => { d.tension.points[0].v = 'high'; });
+    expectInvalid((d) => { d.tension.points[1].t = d.tension.points[0].t; });
+    expectInvalid((d) => { d.display = []; });
+  });
+
+  it('normalizes enemy counts and optional colors', () => {
+    const draft = clone(makeSampleProject());
+    draft.beats[0].enemies = [
+      { name: 'Melee', count: 3.4 },
+      { name: 'Range', count: 1 },
+      { name: 'Sniper', count: 0 },
+    ] as unknown as typeof draft.beats[0]['enemies'];
+    draft.beats[0].color = '#ABCDEF';
+    draft.beats[0].note = 'note';
+    draft.tension.points[0].v = 7.06;
+    const parsed = parseProject(draft);
+    expect(parsed.beats[0].enemies.map((e) => ('count' in e ? e.count : undefined))).toEqual([3, undefined, undefined]);
+    expect(parsed.beats[0].color).toBe('#ABCDEF');
+    expect(parsed.beats[0].note).toBe('note');
+    expect(parsed.tension.points[0].v).toBe(7.1);
+    expect(parsed.tension.points.every((p) => p.v >= 0 && p.v <= 10)).toBe(true);
+  });
+
+  it('tryParseProject returns null for invalid data', () => {
+    expect(parseProject({ ...clone(makeSampleProject()), title: 5 }).title).toBe('未命名关卡');
+    expect(tryParseProject(null)).toBeNull();
+    expect(tryParseProject({ version: 1 })).toBeNull();
+    expect(tryParseProject('not an object')).toBeNull();
+    expect(tryParseProject({ version: 1, durationMs: 1000, beats: [{ startMs: 0, endMs: 1000 }], environments: [{ startMs: 0, endMs: 1000 }] })).not.toBeNull();
+  });
+});

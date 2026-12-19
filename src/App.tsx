@@ -1,0 +1,671 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from 'react';
+import { ChartEditor } from './components/ChartEditor';
+import { ExportDialog } from './components/ExportDialog';
+import { Inspector } from './components/Inspector';
+import { downloadBlob } from './export';
+import { clamp, formatTime, sanitizeFilename } from './format';
+import { formatTensionValue } from './tension';
+import { applyTheme, loadTheme, nextTheme, persistTheme, type Theme } from './theme';
+import {
+  makeBlankProject,
+  makeSampleProject,
+  removeBeat,
+  removeEnv,
+  removeTensionPoint,
+  splitBeat,
+  splitEnv,
+} from './model';
+import { tryParseProject } from './validate';
+import type {
+  EditControls,
+  Notify,
+  NotifyKind,
+  Project,
+  ProjectUpdater,
+  Selection,
+} from './types';
+
+const AUTOSAVE_KEY = 'pacing-chart:v1:autosave';
+const MAX_HISTORY = 100;
+const ZOOM_MIN = 50;
+const ZOOM_MAX = 200;
+const ZOOM_STEP = 25;
+
+interface History {
+  past: Project[];
+  present: Project;
+  future: Project[];
+}
+
+type SaveState = 'saved' | 'saving' | 'error';
+
+interface ToastState {
+  id: number;
+  message: string;
+  kind: NotifyKind;
+}
+
+function loadInitialProject(): Project {
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(AUTOSAVE_KEY);
+      if (raw) {
+        const parsed = tryParseProject(JSON.parse(raw));
+        if (parsed) return parsed;
+      }
+    } catch {
+      // Broken or unreadable autosave: fall back to the sample below.
+    }
+  }
+  return makeSampleProject();
+}
+
+function describeSelection(project: Project, selection: Selection): string {
+  if (!selection) return '点击分段、环境带或圆点进行编辑';
+  if (selection.type === 'beat') {
+    const index = project.beats.findIndex((beat) => beat.id === selection.id);
+    if (index < 0) return '';
+    const beat = project.beats[index];
+    const kindLabel =
+      beat.kind === 'combat' ? '战斗区间' : beat.kind === 'traversal' ? '通过区间' : '自定义区间';
+    return `BEAT ${index + 1} / ${project.beats.length} · ${kindLabel} · ${formatTime(beat.startMs)} – ${formatTime(beat.endMs)}`;
+  }
+  if (selection.type === 'env') {
+    const index = project.environments.findIndex((env) => env.id === selection.id);
+    if (index < 0) return '';
+    const env = project.environments[index];
+    return `环境段 ${index + 1} / ${project.environments.length} · ${env.label || '未命名'} · ${formatTime(env.startMs)} – ${formatTime(env.endMs)}`;
+  }
+  const index = project.tension.points.findIndex((point) => point.id === selection.id);
+  if (index < 0) return '';
+  const point = project.tension.points[index];
+  return `控制点 ${index + 1} / ${project.tension.points.length} · ${formatTime(point.t)} · ${project.tension.label} ${formatTensionValue(point.v)}`;
+}
+
+function ThemeIcon({ theme }: { theme: Theme }) {
+  if (theme === 'dark') {
+    return (
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
+        <path
+          d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a.6.6 0 0 0-.7-.8 9.5 9.5 0 1 0 12.2 12.2.6.6 0 0 0-.8-.7Z"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="4" stroke="currentColor" strokeWidth="1.8" />
+      <path
+        d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
+  const [present, setPresent] = useState<Project>(() => loadInitialProject());
+  const historyRef = useRef<History>({ past: [], present, future: [] });
+  const sessionRef = useRef<{ base: Project } | null>(null);
+  const [, bumpHistory] = useReducer((revision: number) => revision + 1, 0);
+
+  const [selection, setSelectionState] = useState<Selection>(null);
+  const selectionRef = useRef<Selection>(null);
+  const select = useCallback((next: Selection) => {
+    selectionRef.current = next;
+    setSelectionState(next);
+  }, []);
+
+  const [zoom, setZoom] = useState(100);
+  const [saveState, setSaveState] = useState<SaveState>('saved');
+  const [exportOpen, setExportOpen] = useState(false);
+  const [theme, setTheme] = useState<Theme>(() => initialTheme ?? loadTheme());
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    const next = nextTheme(theme);
+    applyTheme(next);
+    persistTheme(next);
+    setTheme(next);
+  }, [theme]);
+
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const notify: Notify = useCallback((message, kind = 'info') => {
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    setToast({ id: Date.now(), message, kind });
+    toastTimerRef.current = window.setTimeout(
+      () => {
+        setToast(null);
+        toastTimerRef.current = null;
+      },
+      kind === 'error' ? 5000 : 3200,
+    );
+  }, []);
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    },
+    [],
+  );
+
+  /**
+   * One continuous interaction (a drag, or the time between focusing and leaving a field)
+   * is replayed from a single base snapshot and committed as ONE undo step on end().
+   */
+  const edit = useMemo<EditControls>(
+    () => ({
+      begin() {
+        if (sessionRef.current) return;
+        sessionRef.current = { base: historyRef.current.present };
+      },
+      live(updater: ProjectUpdater) {
+        const history = historyRef.current;
+        if (!sessionRef.current) sessionRef.current = { base: history.present };
+        const next = typeof updater === 'function' ? updater(history.present) : updater;
+        if (next === history.present) return;
+        history.present = next;
+        setPresent(next);
+      },
+      end() {
+        const session = sessionRef.current;
+        if (!session) return;
+        sessionRef.current = null;
+        const history = historyRef.current;
+        if (history.present === session.base) return;
+        history.past.push(session.base);
+        if (history.past.length > MAX_HISTORY) history.past.shift();
+        history.future = [];
+        bumpHistory();
+      },
+      cancel() {
+        const session = sessionRef.current;
+        if (!session) return;
+        sessionRef.current = null;
+        historyRef.current.present = session.base;
+        setPresent(session.base);
+      },
+    }),
+    [bumpHistory],
+  );
+
+  /** Immediate, atomic edit: exactly one undo step. */
+  const applyImmediate = useCallback(
+    (updater: ProjectUpdater) => {
+      const history = historyRef.current;
+      const next = typeof updater === 'function' ? updater(history.present) : updater;
+      if (next === history.present) return;
+      history.past.push(history.present);
+      if (history.past.length > MAX_HISTORY) history.past.shift();
+      history.present = next;
+      history.future = [];
+      setPresent(next);
+      bumpHistory();
+    },
+    [bumpHistory],
+  );
+
+  const undo = useCallback(() => {
+    if (sessionRef.current) return;
+    const history = historyRef.current;
+    const previous = history.past.pop();
+    if (!previous) return;
+    history.future.push(history.present);
+    history.present = previous;
+    setPresent(previous);
+    bumpHistory();
+  }, [bumpHistory]);
+
+  const redo = useCallback(() => {
+    if (sessionRef.current) return;
+    const history = historyRef.current;
+    const next = history.future.pop();
+    if (!next) return;
+    history.past.push(history.present);
+    if (history.past.length > MAX_HISTORY) history.past.shift();
+    history.present = next;
+    setPresent(next);
+    bumpHistory();
+  }, [bumpHistory]);
+
+  // Keep the selection valid when an edit removes, merges or restores items.
+  useEffect(() => {
+    if (!selection) return;
+    const exists =
+      selection.type === 'beat'
+        ? present.beats.some((beat) => beat.id === selection.id)
+        : selection.type === 'env'
+          ? present.environments.some((env) => env.id === selection.id)
+          : present.tension.points.some((point) => point.id === selection.id);
+    if (!exists) select(null);
+  }, [present, selection, select]);
+
+  // Debounced autosave in this browser.
+  useEffect(() => {
+    setSaveState('saving');
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(present));
+        setSaveState('saved');
+      } catch {
+        setSaveState('error');
+      }
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [present]);
+
+  const replaceProject = useCallback(
+    (next: Project, message?: string) => {
+      sessionRef.current = null;
+      applyImmediate(next);
+      select(null);
+      if (message) notify(message);
+    },
+    [applyImmediate, notify, select],
+  );
+
+  const saveJson = useCallback(() => {
+    try {
+      const project = historyRef.current.present;
+      const filename = `${sanitizeFilename(project.title || 'pacing-chart', 'pacing-chart')}.json`;
+      const blob = new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' });
+      downloadBlob(blob, filename);
+      notify('已保存 JSON 文件');
+    } catch (error) {
+      notify(`保存失败：${error instanceof Error ? error.message : '未知错误'}`, 'error');
+    }
+  }, [notify]);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      let data: unknown;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        notify('无法读取：文件不是有效的 JSON', 'error');
+        return;
+      }
+      const project = tryParseProject(data);
+      if (!project) {
+        notify('无法打开：文件不是有效的节奏图工程', 'error');
+        return;
+      }
+      replaceProject(project, `已打开「${project.title || file.name}」`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '打开文件失败', 'error');
+    }
+  }
+
+  const deleteSelected = useCallback(() => {
+    const sel = selectionRef.current;
+    if (!sel) return;
+    const project = historyRef.current.present;
+    if (sel.type === 'beat') {
+      const index = project.beats.findIndex((beat) => beat.id === sel.id);
+      if (index < 0) return;
+      if (project.beats.length <= 1) {
+        notify('至少保留一个 BEAT 区间', 'error');
+        return;
+      }
+      const next = removeBeat(project, sel.id);
+      if (next === project) return;
+      const survivorId =
+        index > 0 ? project.beats[index - 1].id : project.beats[index + 1].id;
+      applyImmediate(() => next);
+      select({ type: 'beat', id: survivorId });
+      return;
+    }
+    if (sel.type === 'env') {
+      const index = project.environments.findIndex((env) => env.id === sel.id);
+      if (index < 0) return;
+      if (project.environments.length <= 1) {
+        notify('至少保留一个环境段', 'error');
+        return;
+      }
+      const next = removeEnv(project, sel.id);
+      if (next === project) return;
+      const survivorId =
+        index > 0 ? project.environments[index - 1].id : project.environments[index + 1].id;
+      applyImmediate(() => next);
+      select({ type: 'env', id: survivorId });
+      return;
+    }
+    const next = removeTensionPoint(project, sel.id);
+    if (next === project) return;
+    applyImmediate(() => next);
+    select(null);
+  }, [applyImmediate, notify, select]);
+
+  const splitSelected = useCallback(() => {
+    const sel = selectionRef.current;
+    if (!sel) return;
+    const project = historyRef.current.present;
+    if (sel.type === 'beat') {
+      const beat = project.beats.find((item) => item.id === sel.id);
+      if (!beat) return;
+      const result = splitBeat(project, sel.id, Math.round((beat.startMs + beat.endMs) / 2));
+      if (!result) {
+        notify('区间太短，无法在中点拆分（每段至少 0.25 秒）', 'error');
+        return;
+      }
+      applyImmediate(() => result.project);
+      select({ type: 'beat', id: result.newBeatId });
+      return;
+    }
+    if (sel.type === 'env') {
+      const env = project.environments.find((item) => item.id === sel.id);
+      if (!env) return;
+      const result = splitEnv(project, sel.id, Math.round((env.startMs + env.endMs) / 2));
+      if (!result) {
+        notify('环境段太短，无法在中点拆分（每段至少 0.25 秒）', 'error');
+        return;
+      }
+      applyImmediate(() => result.project);
+      select({ type: 'env', id: result.newEnvId });
+    }
+  }, [applyImmediate, notify, select]);
+
+  // Global shortcuts. Inputs, textareas, selects and contenteditable fields keep their own keys.
+  useEffect(() => {
+    function isEditableTarget(target: EventTarget | null): boolean {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    }
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (exportOpen) return;
+      if (isEditableTarget(event.target)) return;
+      const mod = event.ctrlKey || event.metaKey;
+      const key = event.key.toLowerCase();
+      if (mod && key === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (mod && key === 'y') {
+        event.preventDefault();
+        redo();
+        return;
+      }
+      if (mod && key === 's') {
+        event.preventDefault();
+        saveJson();
+        return;
+      }
+      if (mod && key === 'o') {
+        event.preventDefault();
+        fileInputRef.current?.click();
+        return;
+      }
+      if (mod || event.altKey) return;
+      if (sessionRef.current) return;
+      if (key === 'delete' || key === 'backspace') {
+        if (selectionRef.current) {
+          event.preventDefault();
+          deleteSelected();
+        }
+        return;
+      }
+      if (key === 's') {
+        if (selectionRef.current) {
+          event.preventDefault();
+          splitSelected();
+        }
+        return;
+      }
+      if (key === 'escape') {
+        select(null);
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [deleteSelected, exportOpen, redo, saveJson, select, splitSelected, undo]);
+
+  const history = historyRef.current;
+  const canUndo = history.past.length > 0;
+  const canRedo = history.future.length > 0;
+  const saveLabel =
+    saveState === 'saved' ? '已自动保存' : saveState === 'saving' ? '保存中…' : '自动保存失败';
+  const selectionText = describeSelection(present, selection);
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+              <path
+                d="M3 18c3 0 3.5-7 7-7s3.5 4 6-2 2-6 5-6"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+              />
+              <circle cx="10" cy="11" r="1.8" fill="currentColor" />
+            </svg>
+          </span>
+          <div className="brand-text">
+            <strong>节奏图编辑器</strong>
+            <span>Pacing Chart Studio</span>
+          </div>
+        </div>
+
+        <div className="doc-summary">
+          <span className="doc-title" title={present.title || '未命名关卡'}>
+            {present.title || '未命名关卡'}
+          </span>
+          <span className={`save-state save-${saveState}`} title="编辑内容自动保存在当前浏览器中">
+            <i aria-hidden="true" />
+            {saveLabel}
+          </span>
+        </div>
+
+        <div className="topbar-actions">
+          <button
+            type="button"
+            className="btn btn-icon"
+            onClick={undo}
+            disabled={!canUndo}
+            aria-label="撤销"
+            title="撤销 (Ctrl+Z)"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+              <path
+                d="M9 14 4.5 9.5 9 5M4.5 9.5h9.2a5.3 5.3 0 0 1 0 10.6H10"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="btn btn-icon"
+            onClick={redo}
+            disabled={!canRedo}
+            aria-label="重做"
+            title="重做 (Ctrl+Shift+Z / Ctrl+Y)"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+              <path
+                d="m15 14 4.5-4.5L15 5m4.5 4.5h-9.2a5.3 5.3 0 0 0 0 10.6H14"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+
+          <span className="topbar-divider" aria-hidden="true" />
+
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => replaceProject(makeSampleProject(), '已载入示例关卡')}
+            title="载入参考图同款的 13 BEAT 示例"
+          >
+            示例
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => replaceProject(makeBlankProject(), '已新建空白关卡')}
+            title="新建空白关卡（可撤销）"
+          >
+            空白
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => fileInputRef.current?.click()}
+            title="打开 JSON 工程文件 (Ctrl+O)"
+          >
+            打开
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={saveJson}
+            title="保存 JSON 工程文件 (Ctrl+S)"
+          >
+            保存
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setExportOpen(true)}
+            title="导出 SVG 或 PNG"
+          >
+            导出…
+          </button>
+
+          <span className="topbar-divider" aria-hidden="true" />
+          <button
+            type="button"
+            className="btn btn-ghost theme-toggle"
+            onClick={toggleTheme}
+            aria-label={`当前${theme === 'light' ? '浅色' : '深色'}主题，切换到${theme === 'light' ? '深色' : '浅色'}主题`}
+            title={`切换到${theme === 'light' ? '深色' : '浅色'}主题`}
+          >
+            <ThemeIcon theme={theme} />
+            <span>{theme === 'light' ? '浅色' : '深色'}</span>
+          </button>
+        </div>
+
+        <input
+          ref={fileInputRef}
+          className="visually-hidden"
+          type="file"
+          accept=".json,application/json"
+          onChange={(event) => void handleFileChange(event)}
+          aria-hidden="true"
+          tabIndex={-1}
+        />
+      </header>
+
+      <main className="workspace">
+        <section className="stage" aria-label="图表编辑区">
+          <div className="stage-bar">
+            <span className="stage-crumb" aria-live="polite">
+              {selectionText || '点击分段、环境带或圆点进行编辑'}
+            </span>
+            <div className="zoom-group" role="group" aria-label="画布缩放">
+              <button
+                type="button"
+                className="zoom-btn"
+                onClick={() => setZoom((value) => clamp(value - ZOOM_STEP, ZOOM_MIN, ZOOM_MAX))}
+                disabled={zoom <= ZOOM_MIN}
+                aria-label="缩小画布"
+                title="缩小画布"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                className="zoom-value"
+                onClick={() => setZoom(100)}
+                title="重置为适应宽度（100%）"
+              >
+                {zoom}%
+              </button>
+              <button
+                type="button"
+                className="zoom-btn"
+                onClick={() => setZoom((value) => clamp(value + ZOOM_STEP, ZOOM_MIN, ZOOM_MAX))}
+                disabled={zoom >= ZOOM_MAX}
+                aria-label="放大画布"
+                title="放大画布"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          <div className="canvas-scroll">
+            <div className="canvas-zoom" style={{ width: `${zoom}%` }}>
+              <div className="canvas-card">
+                <ChartEditor
+                  project={present}
+                  selection={selection}
+                  onSelect={select}
+                  onEdit={applyImmediate}
+                  edit={edit}
+                  notify={notify}
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <Inspector
+          project={present}
+          selection={selection}
+          edit={edit}
+          onEdit={applyImmediate}
+          onSelect={select}
+          notify={notify}
+        />
+      </main>
+
+      {toast ? (
+        <div
+          key={toast.id}
+          className={`toast toast-${toast.kind}`}
+          role={toast.kind === 'error' ? 'alert' : 'status'}
+        >
+          {toast.message}
+        </div>
+      ) : null}
+
+      {exportOpen ? (
+        <ExportDialog project={present} onClose={() => setExportOpen(false)} notify={notify} />
+      ) : null}
+    </div>
+  );
+}
