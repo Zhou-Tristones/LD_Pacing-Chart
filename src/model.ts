@@ -889,6 +889,29 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
   return next;
 }
 
+/**
+ * Extend the level by stretching a trailing undecided Beat, or by appending a new undecided
+ * Beat after the final Beat. Existing Beats and control points stay in place; the last
+ * environment segment grows so both bands keep covering the full timeline.
+ */
+export function extendDurationWithPendingBeat(project: Project, newDurationMs: number): Project {
+  if (!Number.isFinite(newDurationMs)) return project;
+  const newDuration = Math.round(newDurationMs);
+  if (newDuration <= project.durationMs) return project;
+  const next = cloneProject(project);
+  const oldDuration = project.durationMs;
+  const lastBeat = next.beats[next.beats.length - 1];
+  if (lastBeat && lastBeat.kind === 'undecided' && !lastBeat.locked) {
+    lastBeat.endMs = newDuration;
+  } else {
+    next.beats.push(blankUndecidedBeat(oldDuration, newDuration));
+  }
+  next.durationMs = newDuration;
+  next.environments[next.environments.length - 1].endMs = newDuration;
+  normalizePointOwnerForProject(next);
+  return next;
+}
+
 export interface SnapOptions {
   magnet?: boolean;
   toleranceMs?: number;
@@ -896,6 +919,16 @@ export interface SnapOptions {
   excludeEnvBoundaryIndex?: number;
   excludePointId?: string;
   excludeBeatId?: string;
+}
+
+/**
+ * Quantize a dragged end boundary to the project grid. End-boundary drags only grow the level,
+ * so targets at or below the current end are ignored.
+ */
+export function snapEndExtensionMs(project: Project, rawMs: number): number {
+  if (!Number.isFinite(rawMs) || rawMs <= project.durationMs) return project.durationMs;
+  const snapped = Math.round(rawMs / project.snapMs) * project.snapMs;
+  return snapped > project.durationMs ? snapped : project.durationMs;
 }
 
 /**

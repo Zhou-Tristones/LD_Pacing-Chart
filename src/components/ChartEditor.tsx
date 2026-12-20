@@ -19,11 +19,13 @@ import {
 import {
   addTensionPoint,
   createPendingBeatByDrag,
+  extendDurationWithPendingBeat,
   moveBeatBoundary,
   moveEnvBoundary,
   moveLockedBeat,
   moveTensionPoint,
   removeCollapsedUndecidedBeats,
+  snapEndExtensionMs,
   snapTimeMs,
 } from '../model';
 import { isPointLocked, isTimeInLockedBeat } from '../ownership';
@@ -51,6 +53,12 @@ export interface ChartEditorProps {
 type DragState =
   | { kind: 'beat-boundary'; boundaryIndex: number; base: Project; pointerId: number }
   | { kind: 'env-boundary'; boundaryIndex: number; base: Project; pointerId: number }
+  | {
+      kind: 'duration-extend';
+      base: Project;
+      pointerId: number;
+      pendingBeatId: string | null;
+    }
   | {
       kind: 'pending-create';
       boundaryIndex: number;
@@ -131,6 +139,12 @@ function hitBeatBoundaryAt(x: number, y: number, project: Project, layout: Layou
   return best;
 }
 
+/** The outer right edge of the Beat band extends the level by appending / growing a pending Beat. */
+function hitBeatEndBoundaryAt(x: number, y: number, layout: Layout): boolean {
+  if (y < layout.beatTop - 2 || y > layout.baseline + 2) return false;
+  return Math.abs(x - layout.plotRight) <= BOUNDARY_HIT_RADIUS;
+}
+
 function hitEnvBoundaryAt(x: number, y: number, project: Project, layout: Layout): number | null {
   if (y < layout.envTop || y > layout.envTop + layout.envHeight) return null;
   let best: number | null = null;
@@ -149,7 +163,7 @@ function hitEnvBoundaryAt(x: number, y: number, project: Project, layout: Layout
 /**
  * Hover probes include the outer edges of a band (0 and the total duration) as well as
  * the internal separators, so every visible interval boundary can report its time.
- * Dragging still targets only the internal separators.
+ * Internal Beat separators edit adjacent Beats; the outer Beat end extends the level.
  */
 function hitBeatBoundaryTimeAt(x: number, y: number, project: Project, layout: Layout): number | null {
   if (y < layout.beatTop - 2 || y > layout.baseline + 2) return null;
@@ -329,6 +343,19 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
       return;
     }
 
+    if (hitBeatEndBoundaryAt(p.x, p.y, layout)) {
+      const lastBeat = project.beats[project.beats.length - 1];
+      if (lastBeat) {
+        onSelect({ type: 'beat', id: lastBeat.id });
+        beginDrag(
+          { kind: 'duration-extend', base: project, pointerId: e.pointerId, pendingBeatId: null },
+          e,
+        );
+        e.preventDefault();
+        return;
+      }
+    }
+
     const envBoundary = hitEnvBoundaryAt(p.x, p.y, project, layout);
     if (envBoundary !== null) {
       onSelect({ type: 'env', id: project.environments[envBoundary - 1].id });
@@ -452,6 +479,19 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
       return;
     }
 
+    if (drag.kind === 'duration-extend') {
+      const raw = xToTime(p.x, layout, base.durationMs);
+      const target = snapEndExtensionMs(base, raw);
+      const preview = target > base.durationMs ? extendDurationWithPendingBeat(base, target) : base;
+      edit.live(preview);
+      drag.pendingBeatId =
+        target > base.durationMs && preview.beats.length > 0
+          ? preview.beats[preview.beats.length - 1].id
+          : null;
+      setTip({ x: layout.plotRight, y: p.y, text: formatTime(target) });
+      return;
+    }
+
     if (drag.kind === 'beat-move') {
       const baseBeat = base.beats.find((b) => b.id === drag.beatId);
       if (!baseBeat) return;
@@ -545,6 +585,9 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
           onSelect({ type: 'beat', id: left.id });
         }
       } else if (drag.kind === 'pending-create' && drag.pendingBeatId) {
+        const pending = project.beats.find((beat) => beat.id === drag.pendingBeatId);
+        if (pending) onSelect({ type: 'beat', id: pending.id });
+      } else if (drag.kind === 'duration-extend' && drag.pendingBeatId) {
         const pending = project.beats.find((beat) => beat.id === drag.pendingBeatId);
         if (pending) onSelect({ type: 'beat', id: pending.id });
       }
@@ -721,6 +764,18 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
             />
           ),
         )}
+        <rect
+          key="beat-end-boundary"
+          className="boundary-hit"
+          data-boundary-zone="beat-end"
+          x={layout.plotRight - BOUNDARY_HIT_RADIUS}
+          y={layout.beatTop - 2}
+          width={BOUNDARY_HIT_RADIUS * 2}
+          height={layout.beatHeight + 4}
+          fill="transparent"
+        >
+          <title>向右拖动延长关卡总时长，新增部分为待定区间</title>
+        </rect>
         {project.environments.map((env, i) =>
           i === 0 ? null : (
             <rect

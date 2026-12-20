@@ -6,6 +6,7 @@ import {
   createPendingBeatByDrag,
   deleteBeat,
   deleteEnv,
+  extendDurationWithPendingBeat,
   mergeBeatLeft,
   mergeBeatRight,
   mergeEnvLeft,
@@ -26,6 +27,7 @@ import {
   setTensionEvent,
   setTensionLabel,
   setTensionStyle,
+  snapEndExtensionMs,
   snapTimeMs,
   splitBeat,
   splitEnv,
@@ -1272,6 +1274,73 @@ describe('snapping', () => {
         excludeBeatId: beat.id,
       }),
     ).toBe(511000);
+  });
+});
+
+describe('end-boundary duration extension', () => {
+  it('extends the level by appending an undecided Beat without moving existing data', () => {
+    const p = makeSampleProject();
+    const next = extendDurationWithPendingBeat(p, 560000);
+    expect(next.durationMs).toBe(560000);
+    expect(next.beats).toHaveLength(14);
+    expect(next.beats.slice(0, 13)).toEqual(p.beats);
+    const added = next.beats[13];
+    expect(added.kind).toBe('undecided');
+    expect(added.startMs).toBe(528000);
+    expect(added.endMs).toBe(560000);
+    expect(added.label).toBe('');
+    expect(added.enemies).toEqual([]);
+    expect(added.note).toBeUndefined();
+    expect(added.locked).toBeUndefined();
+    expect(next.environments).toHaveLength(4);
+    expect(next.environments.slice(0, 3)).toEqual(p.environments.slice(0, 3));
+    expect(next.environments[3].endMs).toBe(560000);
+    expect(next.environments[3].startMs).toBe(p.environments[3].startMs);
+    expect(next.tension.points).toEqual(p.tension.points);
+    expect(p.durationMs).toBe(528000);
+  });
+
+  it('stretches a trailing undecided Beat instead of appending another one', () => {
+    const pending = extendDurationWithPendingBeat(makeSampleProject(), 540000);
+    const addedId = pending.beats[13].id;
+    const extended = extendDurationWithPendingBeat(pending, 560000);
+    expect(extended.beats).toHaveLength(14);
+    expect(extended.beats[13].id).toBe(addedId);
+    expect(extended.beats[13].startMs).toBe(528000);
+    expect(extended.beats[13].endMs).toBe(560000);
+    expect(extended.durationMs).toBe(560000);
+    expect(extended.environments[3].endMs).toBe(560000);
+  });
+
+  it('ignores non-growing targets and never edits a locked last Beat', () => {
+    const p = makeSampleProject();
+    expect(extendDurationWithPendingBeat(p, 528000)).toBe(p);
+    expect(extendDurationWithPendingBeat(p, 527000)).toBe(p);
+    expect(extendDurationWithPendingBeat(p, Number.NaN)).toBe(p);
+    const locked = updateProject(p, (draft) => {
+      draft.beats[12].locked = true;
+    });
+    const extended = extendDurationWithPendingBeat(locked, 550000);
+    expect(extended.beats[12]).toEqual(locked.beats[12]);
+    expect(extended.beats[13].kind).toBe('undecided');
+    expect(extended.beats[13].startMs).toBe(528000);
+    expect(extended.beats[13].endMs).toBe(550000);
+    expect(extended.environments[3].endMs).toBe(550000);
+  });
+
+  it('snaps extension targets to the snap step without ever shrinking the level', () => {
+    const p = makeSampleProject();
+    expect(snapEndExtensionMs(p, 528000)).toBe(528000);
+    expect(snapEndExtensionMs(p, 528400)).toBe(528000);
+    expect(snapEndExtensionMs(p, 528600)).toBe(529000);
+    expect(snapEndExtensionMs(p, 529000)).toBe(529000);
+    expect(snapEndExtensionMs(p, 526000)).toBe(528000);
+    expect(snapEndExtensionMs(p, Number.POSITIVE_INFINITY)).toBe(528000);
+    const coarse = setSnapMs(p, 5000);
+    expect(snapEndExtensionMs(coarse, 531000)).toBe(530000);
+    expect(snapEndExtensionMs(coarse, 533000)).toBe(535000);
+    expect(snapEndExtensionMs(coarse, 536000)).toBe(535000);
+    expect(snapEndExtensionMs(coarse, 537500)).toBe(540000);
   });
 });
 
