@@ -248,7 +248,7 @@ describe('split and merge operations', () => {
     expect(splitEnv(p, 'nope', 1000)).toBeNull();
   });
 
-  it('merges beats left, right and via removeBeat semantics', () => {
+  it('merges beats left and right; removeBeat turns the beat into a blank placeholder', () => {
     const p = makeSampleProject();
     const left = mergeBeatLeft(p, 'beat-2');
     expect(left.beats).toHaveLength(12);
@@ -258,23 +258,53 @@ describe('split and merge operations', () => {
     expect(right.beats).toHaveLength(12);
     expect(right.beats[1].startMs).toBe(42811);
     expect(right.beats.some((b) => b.id === 'beat-2')).toBe(false);
-    const first = removeBeat(p, 'beat-1');
-    expect(first.beats).toHaveLength(12);
-    expect(first.beats[0].startMs).toBe(0);
-    expect(first.beats[0].id).toBe('beat-2');
-    const last = removeBeat(p, 'beat-13');
-    expect(last.beats).toHaveLength(12);
-    expect(last.beats[11].endMs).toBe(528000);
     expect(mergeBeatLeft(p, 'beat-1')).toBe(p);
     expect(mergeBeatRight(p, 'beat-13')).toBe(p);
+
+    const decorated = updateBeat(p, 'beat-2', (beat) => {
+      beat.kind = 'custom';
+      beat.label = '疾跑';
+      beat.labelLayout = 'vertical';
+      beat.color = '#123456';
+      beat.note = '测试备注';
+    });
+    const cleared = removeBeat(decorated, 'beat-2');
+    expect(cleared.beats).toHaveLength(13);
+    expect(cleared.beats.map((b) => b.id)).toEqual(p.beats.map((b) => b.id));
+    expect(cleared.beats[1]).toMatchObject({
+      id: 'beat-2',
+      startMs: p.beats[1].startMs,
+      endMs: p.beats[1].endMs,
+      kind: 'undecided',
+      label: '',
+      labelLayout: 'auto',
+      enemies: [],
+    });
+    expect('color' in cleared.beats[1]).toBe(false);
+    expect(cleared.beats[1].note).toBeUndefined();
+    expect(cleared.environments).toEqual(p.environments);
+    expect(cleared.tension).toEqual(p.tension);
+    expect(cleared.enemyPresets).toEqual(p.enemyPresets);
+    expect(p.beats[1].kind).toBe('combat');
+    expect(removeBeat(cleared, 'beat-2')).toBe(cleared);
+    expect(removeBeat(p, 'missing')).toBe(p);
   });
 
-  it('keeps at least one beat and one environment segment', () => {
+  it('keeps at least one environment segment; a single beat becomes a placeholder', () => {
     const single = updateProject(makeSampleProject(), (p) => {
       p.beats = [{ ...p.beats[0], endMs: p.durationMs }];
       p.environments = [{ ...p.environments[0], endMs: p.durationMs }];
     });
-    expect(removeBeat(single, single.beats[0].id)).toBe(single);
+    const cleared = removeBeat(single, single.beats[0].id);
+    expect(cleared.beats).toHaveLength(1);
+    expect(cleared.beats[0]).toMatchObject({
+      id: single.beats[0].id,
+      startMs: 0,
+      endMs: single.durationMs,
+      kind: 'undecided',
+      label: '',
+      enemies: [],
+    });
     expect(removeEnv(single, single.environments[0].id)).toBe(single);
   });
 

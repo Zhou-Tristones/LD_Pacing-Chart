@@ -207,11 +207,33 @@ export function mergeBeatRight(project: Project, beatId: string): Project {
   return next;
 }
 
-/** Delete-key semantics: merge into left when possible, otherwise into right. */
+/**
+ * Delete-key semantics: keep the Beat's time range but clear its content and turn
+ * it into an undecided placeholder. Explicit merges still use mergeBeatLeft/Right.
+ */
 export function removeBeat(project: Project, beatId: string): Project {
   const idx = project.beats.findIndex((b) => b.id === beatId);
-  if (idx < 0 || project.beats.length <= 1) return project;
-  return idx > 0 ? mergeBeatLeft(project, beatId) : mergeBeatRight(project, beatId);
+  if (idx < 0) return project;
+  const current = project.beats[idx];
+  if (
+    current.kind === 'undecided' &&
+    current.label === '' &&
+    current.labelLayout === 'auto' &&
+    current.enemies.length === 0 &&
+    !current.color &&
+    !current.note
+  ) {
+    return project;
+  }
+  const next = cloneProject(project);
+  const target = next.beats[idx];
+  target.kind = 'undecided';
+  target.label = '';
+  target.labelLayout = 'auto';
+  target.enemies = [];
+  delete target.color;
+  delete target.note;
+  return next;
 }
 
 export function mergeEnvLeft(project: Project, envId: string): Project {

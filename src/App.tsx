@@ -331,16 +331,10 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     if (sel.type === 'beat') {
       const index = project.beats.findIndex((beat) => beat.id === sel.id);
       if (index < 0) return;
-      if (project.beats.length <= 1) {
-        notify('至少保留一个 BEAT 区间', 'error');
-        return;
-      }
       const next = removeBeat(project, sel.id);
       if (next === project) return;
-      const survivorId =
-        index > 0 ? project.beats[index - 1].id : project.beats[index + 1].id;
       applyImmediate(() => next);
-      select({ type: 'beat', id: survivorId });
+      select({ type: 'beat', id: sel.id });
       return;
     }
     if (sel.type === 'env') {

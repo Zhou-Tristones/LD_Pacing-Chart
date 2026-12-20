@@ -892,16 +892,10 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
   }
 
   function handleDelete() {
-    if (total <= 1) {
-      notify('至少保留一个区间', 'error');
-      return;
-    }
     const next = removeBeat(project, beat.id);
     if (next === project) return;
-    const survivorId =
-      index > 0 ? project.beats[index - 1].id : project.beats[index + 1].id;
     onEdit(() => next);
-    onSelect({ type: 'beat', id: survivorId });
+    onSelect({ type: 'beat', id: beat.id });
   }
 
   return (
@@ -1217,14 +1211,13 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
           type="button"
           className="btn btn-small btn-danger"
           onClick={handleDelete}
-          disabled={total <= 1}
-          title="并入相邻区间（快捷键 Delete）"
+          title="清空内容并设为待定区间（快捷键 Delete）"
         >
           删除
         </button>
       </div>
       <p className="field-hint">
-        拆分会在时间中点新建一个分段，右侧留空；删除会把该区间并入相邻分段。这些操作都可以撤销。
+        拆分会在时间中点新建一个分段，右侧留空；删除会保留时间边界并把该区间清空为待定区间。这些操作都可以撤销。
       </p>
     </section>
   );
