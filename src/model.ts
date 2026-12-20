@@ -136,7 +136,7 @@ export function splitBeat(
     labelLayout: target.labelLayout,
     enemies: [],
   };
-  if (target.color) right.color = target.color;
+  if (target.kind !== 'undecided' && target.color) right.color = target.color;
   target.endMs = at;
   next.beats.splice(idx + 1, 0, right);
   return { project: next, newBeatId: right.id };
@@ -166,13 +166,30 @@ export function splitEnv(
   return { project: next, newEnvId: right.id };
 }
 
+/**
+ * When a placeholder Beat is merged with a decided neighbour, the surviving Beat
+ * takes the decided type (and its explicit colour, if any) so a merge never turns a
+ * real segment back into a placeholder. Two placeholders stay a placeholder.
+ */
+function inheritMergeKind(survivor: Beat, absorbed: Beat): void {
+  if (survivor.kind === 'undecided' && absorbed.kind !== 'undecided') {
+    survivor.kind = absorbed.kind;
+    if (absorbed.color) survivor.color = absorbed.color;
+    else delete survivor.color;
+    return;
+  }
+  if (survivor.kind === 'undecided') delete survivor.color;
+}
+
 /** Merge a beat into its left neighbour (extends the left beat to the right). */
 export function mergeBeatLeft(project: Project, beatId: string): Project {
   const idx = project.beats.findIndex((b) => b.id === beatId);
   if (idx <= 0) return project;
   const next = cloneProject(project);
   const beat = next.beats[idx];
-  next.beats[idx - 1].endMs = beat.endMs;
+  const left = next.beats[idx - 1];
+  left.endMs = beat.endMs;
+  inheritMergeKind(left, beat);
   next.beats.splice(idx, 1);
   return next;
 }
@@ -183,7 +200,9 @@ export function mergeBeatRight(project: Project, beatId: string): Project {
   if (idx < 0 || idx >= project.beats.length - 1) return project;
   const next = cloneProject(project);
   const beat = next.beats[idx];
-  next.beats[idx + 1].startMs = beat.startMs;
+  const right = next.beats[idx + 1];
+  right.startMs = beat.startMs;
+  inheritMergeKind(right, beat);
   next.beats.splice(idx, 1);
   return next;
 }
@@ -582,7 +601,7 @@ export function makeSampleProject(): Project {
     showMetricScale: true,
   };
   return {
-    version: 7,
+    version: 8,
     title: '关卡节奏示例',
     durationMs: 528000,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],
@@ -606,7 +625,7 @@ export function makeBlankProject(): Project {
   const p1 = newId('pt');
   const p2 = newId('pt');
   return {
-    version: 7,
+    version: 8,
     title: '未命名关卡',
     durationMs: 120000,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],

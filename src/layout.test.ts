@@ -151,6 +151,8 @@ describe('chart layout', () => {
     expect(beatFill({ kind: 'combat' }).toLowerCase()).toBe(COLORS.combat);
     expect(beatFill({ kind: 'custom' }).toLowerCase()).toBe(COLORS.custom);
     expect(beatFill({ kind: 'combat', color: '#123456' })).toBe('#123456');
+    expect(beatFill({ kind: 'undecided' }).toLowerCase()).toBe(COLORS.undecided);
+    expect(beatFill({ kind: 'undecided', color: '#123456' })).toBe(COLORS.undecided);
   });
 
   it('handles the blank project layout', () => {

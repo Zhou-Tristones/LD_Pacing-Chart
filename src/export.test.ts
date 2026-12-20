@@ -64,6 +64,24 @@ describe('standalone SVG export', () => {
     expect(markup).not.toContain('0–10');
   });
 
+  it('renders undecided beats with a hatch pattern and dashed border', () => {
+    const project = makeSampleProject();
+    project.beats[1].kind = 'undecided';
+    project.beats[1].color = '#ff0000';
+    const markup = buildSvgMarkup(project);
+    expect(markup).toContain('<pattern id="export-undecided-hatch"');
+    expect(markup).toContain('patternTransform="rotate(45)"');
+    expect(markup).toContain(`fill="${COLORS.undecided}"`);
+    expect(markup).toContain(`stroke="${COLORS.undecidedHatch}"`);
+    const fill = markup.match(/<rect[^>]*data-beat-fill="beat-2"[^>]*>/)?.[0] ?? '';
+    expect(fill).toContain('fill="url(#export-undecided-hatch)"');
+    expect(fill).toContain('data-beat-kind="undecided"');
+    const border = markup.match(/<rect[^>]*stroke-dasharray="6 4"[^>]*>/)?.[0] ?? '';
+    expect(border).toContain(`stroke="${COLORS.ink}"`);
+    expect(border).toContain('stroke-width="1.5"');
+    expect(markup.match(/<g[^>]*data-enemy-card="/g)?.length).toBe(6);
+  });
+
   it('builds safe base names for downloads', () => {
     const project = makeSampleProject();
     project.title = '关卡/节奏: 示例?';

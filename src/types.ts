@@ -1,4 +1,4 @@
-export type BeatKind = 'traversal' | 'combat' | 'custom';
+export type BeatKind = 'traversal' | 'combat' | 'custom' | 'undecided';
 export type LabelLayout = 'auto' | 'horizontal' | 'vertical';
 
 export interface EnemyTag {
@@ -53,8 +53,8 @@ export interface DisplayOptions {
 }
 
 export interface Project {
-  /** v7 adds an optional event note to each control point; v1–v6 files are migrated on import. */
-  version: 7;
+  /** v8 adds the undecided Beat kind; v1–v7 files are migrated on import. */
+  version: 8;
   title: string;
   durationMs: number;
   /** Labels offered as shortcuts in the “add enemy” area. Existing Beat tags are independent. */

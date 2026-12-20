@@ -26,7 +26,7 @@ describe('project import validation', () => {
       beats: [{ startMs: 0, endMs: 10000 }],
       environments: [{ startMs: 0, endMs: 10000 }],
     });
-    expect(parsed.version).toBe(7);
+    expect(parsed.version).toBe(8);
     expect(parsed.title).toBe('未命名关卡');
     expect(parsed.beats[0]).toMatchObject({
       startMs: 0,
@@ -108,7 +108,7 @@ describe('project import validation', () => {
     legacy.tension.strokeWidth = 16;
     legacy.tension.pointRadius = 20;
     const migrated = parseProject(legacy);
-    expect(migrated.version).toBe(7);
+    expect(migrated.version).toBe(8);
     expect(migrated.tension.strokeWidth).toBe(10);
     expect(migrated.tension.pointRadius).toBe(12);
 
@@ -187,20 +187,20 @@ describe('project import validation', () => {
   });
 
   it('rejects unsupported versions and malformed roots', () => {
-    expectInvalid((d) => { d.version = 8; });
+    expectInvalid((d) => { d.version = 9; });
     expectInvalid((d) => { d.version = '2'; });
     expectInvalid((d) => { d.durationMs = 0; });
     expectInvalid((d) => { d.beats = []; });
     expectInvalid((d) => { d.environments = []; });
   });
 
-  it('drops the legacy showAxes option and writes version 7', () => {
-    for (const version of [3, 4, 5, 6, 7]) {
+  it('drops the legacy showAxes option and writes version 8', () => {
+    for (const version of [3, 4, 5, 6, 7, 8]) {
       const legacy = clone(makeSampleProject()) as Record<string, any>;
       legacy.version = version;
       legacy.display.showAxes = version === 3 ? false : true;
       const parsed = parseProject(legacy);
-      expect(parsed.version).toBe(7);
+      expect(parsed.version).toBe(8);
       expect('showAxes' in parsed.display).toBe(false);
       expect(parsed.display).toEqual({
         showTitle: false,
@@ -217,7 +217,7 @@ describe('project import validation', () => {
       environments: [{ startMs: 0, endMs: 10000 }],
       display: { showAxes: false },
     });
-    expect(minimal.version).toBe(7);
+    expect(minimal.version).toBe(8);
     expect('showAxes' in minimal.display).toBe(false);
     expect(minimal.display.showMinuteGrid).toBe(true);
     expect(minimal.display.showMetricScale).toBe(true);
@@ -228,12 +228,12 @@ describe('project import validation', () => {
     legacy.version = 4;
     delete legacy.display.showMetricScale;
     const parsed = parseProject(legacy);
-    expect(parsed.version).toBe(7);
+    expect(parsed.version).toBe(8);
     expect(parsed.display.showMetricScale).toBe(true);
 
     legacy.display.showMetricScale = false;
     const parsedOff = parseProject(legacy);
-    expect(parsedOff.version).toBe(7);
+    expect(parsedOff.version).toBe(8);
     expect(parsedOff.display.showMetricScale).toBe(false);
 
     const minimal = parseProject({
@@ -250,7 +250,7 @@ describe('project import validation', () => {
     legacy.version = 5;
     delete legacy.enemyPresets;
     const parsed = parseProject(legacy);
-    expect(parsed.version).toBe(7);
+    expect(parsed.version).toBe(8);
     expect(parsed.enemyPresets).toEqual(['MELEE', 'RANGE', 'MID-BOSS', 'SNIPER', 'BOSS']);
 
     const minimal = parseProject({
@@ -277,19 +277,19 @@ describe('project import validation', () => {
     expectInvalid((d) => { d.enemyPresets = ['一'.repeat(25)]; });
   });
 
-  it('imports trimmed point events, drops empty ones and migrates older files to version 7', () => {
+  it('imports trimmed point events, drops empty ones and migrates older files to version 8', () => {
     const draft = clone(makeSampleProject());
     draft.tension.points[1].event = '  首次   遭遇精英敌人  ';
     draft.tension.points[2].event = '   ';
     const parsed = parseProject(draft);
-    expect(parsed.version).toBe(7);
+    expect(parsed.version).toBe(8);
     expect(parsed.tension.points[1].event).toBe('首次 遭遇精英敌人');
     expect('event' in parsed.tension.points[2]).toBe(false);
 
     const older = clone(makeSampleProject()) as Record<string, any>;
     older.version = 6;
     const migrated = parseProject(older);
-    expect(migrated.version).toBe(7);
+    expect(migrated.version).toBe(8);
     expect(migrated.tension.points.every((p) => !('event' in p))).toBe(true);
   });
 
@@ -301,6 +301,22 @@ describe('project import validation', () => {
     const max = clone(makeSampleProject());
     max.tension.points[0].event = '一'.repeat(80);
     expect(parseProject(max).tension.points[0].event).toBe('一'.repeat(80));
+  });
+
+  it('accepts undecided beats without a custom colour', () => {
+    const draft = clone(makeSampleProject());
+    draft.beats[1].kind = 'undecided';
+    draft.beats[1].color = '#123456';
+    const parsed = parseProject(draft);
+    expect(parsed.beats[1].kind).toBe('undecided');
+    expect('color' in parsed.beats[1]).toBe(false);
+
+    const older = clone(makeSampleProject()) as Record<string, any>;
+    older.version = 7;
+    older.beats[0].kind = 'undecided';
+    const migrated = parseProject(older);
+    expect(migrated.version).toBe(8);
+    expect(migrated.beats[0].kind).toBe('undecided');
   });
 
   it('rejects gaps, overlaps and invalid beat/environment fields', () => {

@@ -39,6 +39,9 @@ import {
   METRIC_TITLE_X,
   TENSION_LABEL_FONT_SIZE,
   TITLE_FONT_SIZE,
+  UNDECIDED_BORDER_DASH,
+  UNDECIDED_HATCH_SPACING,
+  UNDECIDED_HATCH_STROKE,
   beatFill,
   environmentBoundaryTimes,
   envTimeToX,
@@ -258,6 +261,29 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
             )
           );
         })}
+        {project.beats.some((beat) => beat.kind === 'undecided') ? (
+          <pattern
+            id={`${idPrefix}-undecided-hatch`}
+            width={UNDECIDED_HATCH_SPACING}
+            height={UNDECIDED_HATCH_SPACING}
+            patternUnits="userSpaceOnUse"
+            patternTransform="rotate(45)"
+          >
+            <rect
+              width={UNDECIDED_HATCH_SPACING}
+              height={UNDECIDED_HATCH_SPACING}
+              fill={COLORS.undecided}
+            />
+            <line
+              x1={UNDECIDED_HATCH_SPACING / 2}
+              y1={0}
+              x2={UNDECIDED_HATCH_SPACING / 2}
+              y2={UNDECIDED_HATCH_SPACING}
+              stroke={COLORS.undecidedHatch}
+              strokeWidth={UNDECIDED_HATCH_STROKE}
+            />
+          </pattern>
+        ) : null}
       </defs>
 
       <rect x={0} y={0} width={layout.width} height={layout.height} fill={COLORS.white} />
@@ -307,11 +333,15 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
         {project.beats.map((beat, i) => {
           const x = timeToX(beat.startMs, layout, durationMs);
           const w = beatWidths[i];
-          const fill = beatFill(beat);
+          const fill =
+            beat.kind === 'undecided'
+              ? `url(#${idPrefix}-undecided-hatch)`
+              : beatFill(beat);
           return (
             <rect
               key={beat.id}
               data-beat-fill={beat.id}
+              data-beat-kind={beat.kind}
               x={x}
               y={layout.beatTop}
               width={w}
@@ -400,7 +430,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
           const labelColor = readableColor(fill);
           const textY = layout.beatTop + 16;
           return (
-            <g key={beat.id} data-beat-id={beat.id}>
+            <g key={beat.id} data-beat-id={beat.id} data-beat-kind={beat.kind}>
               <rect
                 x={x}
                 y={layout.beatTop}
@@ -409,6 +439,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
                 fill="none"
                 stroke={COLORS.ink}
                 strokeWidth={BEAT_STROKE}
+                strokeDasharray={beat.kind === 'undecided' ? UNDECIDED_BORDER_DASH : undefined}
               />
               {placement && beat.label.trim() ? (
                 <g clipPath={`url(#${idPrefix}-beat-clip-${i})`}>

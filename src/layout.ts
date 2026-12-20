@@ -80,6 +80,10 @@ export const LEGACY_TENSION_STYLE_LIMITS = {
 } as const;
 export const BEAT_STROKE = 1.5;
 export const ENV_STROKE = 1.5;
+/** Neutral hatch used to mark a Beat whose type has not been decided yet. */
+export const UNDECIDED_HATCH_SPACING = 9;
+export const UNDECIDED_HATCH_STROKE = 1.5;
+export const UNDECIDED_BORDER_DASH = '6 4';
 export const MINUTE_GRID_STROKE = 1.4;
 export const MINUTE_GRID_DASH = '4 4';
 export const MINUTE_GRID_OPACITY = 0.85;
@@ -105,6 +109,8 @@ export const COLORS = {
   combat: '#f0c231',
   traversal: '#ffffff',
   custom: '#dbe2ea',
+  undecided: '#f8fafc',
+  undecidedHatch: '#94a3b8',
   enemy: '#bf0000',
   enemyCard: '#fff7f7',
   enemyCardInk: '#3f0d12',
@@ -121,6 +127,7 @@ export const DEFAULT_BEAT_COLOR: Record<BeatKind, string> = {
   traversal: COLORS.traversal,
   combat: COLORS.combat,
   custom: COLORS.custom,
+  undecided: COLORS.undecided,
 };
 
 export const ENV_PRESETS = ['#c1dafc', '#bfc3c7', '#f0c231', '#dbe2ea', '#ffffff'];
@@ -172,6 +179,9 @@ export function computeLayout(project: Project): Layout {
 }
 
 export function beatFill(beat: { kind: BeatKind; color?: string }): string {
+  // Undecided placeholders keep a neutral base colour; any custom colour is ignored
+  // so the hatched pattern always marks them as not yet decided.
+  if (beat.kind === 'undecided') return COLORS.undecided;
   return beat.color || DEFAULT_BEAT_COLOR[beat.kind];
 }
 

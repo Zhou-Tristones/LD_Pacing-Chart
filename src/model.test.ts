@@ -41,7 +41,7 @@ function must<T>(value: T | null | undefined): T {
 describe('project factories', () => {
   it('builds the 13-beat reference sample', () => {
     const p = makeSampleProject();
-    expect(p.version).toBe(7);
+    expect(p.version).toBe(8);
     expect(p.durationMs).toBe(528000);
     expect(p.beats).toHaveLength(13);
     expect(p.environments).toHaveLength(4);
@@ -64,7 +64,7 @@ describe('project factories', () => {
 
   it('builds the blank template', () => {
     const p = makeBlankProject();
-    expect(p.version).toBe(7);
+    expect(p.version).toBe(8);
     expect(p.durationMs).toBe(120000);
     expect(p.beats.map((b) => [b.startMs, b.endMs])).toEqual([
       [0, 30000],
@@ -182,6 +182,47 @@ describe('split and merge operations', () => {
     expect(right.color).toBe('#ff0000');
     expect(right.enemies).toEqual([]);
     expect(res.project.beats[1].enemies).toHaveLength(3);
+  });
+
+  it('keeps undecided beats as placeholders when splitting', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[0].kind = 'undecided';
+      delete draft.beats[0].color;
+    });
+    const res = must(splitBeat(p, 'beat-1', 30000));
+    expect(res.project.beats[0].kind).toBe('undecided');
+    expect(res.project.beats[1].kind).toBe('undecided');
+    expect('color' in res.project.beats[1]).toBe(false);
+  });
+
+  it('prefers a decided kind when merging an undecided beat with a decided one', () => {
+    const coloredCombat = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[0].kind = 'undecided';
+      delete draft.beats[0].color;
+      draft.beats[1].color = '#123456';
+    });
+    const mergedLeft = mergeBeatLeft(coloredCombat, 'beat-2');
+    expect(mergedLeft.beats[0]).toMatchObject({ id: 'beat-1', kind: 'combat', endMs: 70210 });
+    expect(mergedLeft.beats[0].color).toBe('#123456');
+
+    const undecidedRight = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[0].color = '#222222';
+      draft.beats[1].kind = 'undecided';
+      delete draft.beats[1].color;
+    });
+    const mergedRight = mergeBeatRight(undecidedRight, 'beat-1');
+    expect(mergedRight.beats[0]).toMatchObject({ id: 'beat-2', kind: 'traversal', startMs: 0 });
+    expect(mergedRight.beats[0].color).toBe('#222222');
+
+    const twoPlaceholders = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[0].kind = 'undecided';
+      draft.beats[1].kind = 'undecided';
+      draft.beats[0].color = '#111111';
+      delete draft.beats[1].color;
+    });
+    const mergedPlaceholders = mergeBeatLeft(twoPlaceholders, 'beat-2');
+    expect(mergedPlaceholders.beats[0].kind).toBe('undecided');
+    expect('color' in mergedPlaceholders.beats[0]).toBe(false);
   });
 
   it('refuses to split when either side would be too short', () => {

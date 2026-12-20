@@ -75,7 +75,13 @@ function describeSelection(project: Project, selection: Selection): string {
     if (index < 0) return '';
     const beat = project.beats[index];
     const kindLabel =
-      beat.kind === 'combat' ? '战斗区间' : beat.kind === 'traversal' ? '通过区间' : '自定义区间';
+      beat.kind === 'combat'
+        ? '战斗区间'
+        : beat.kind === 'traversal'
+          ? '通过区间'
+          : beat.kind === 'undecided'
+            ? '待定区间'
+            : '自定义区间';
     return `BEAT ${index + 1} / ${project.beats.length} · ${kindLabel} · ${formatTime(beat.startMs)} – ${formatTime(beat.endMs)}`;
   }
   if (selection.type === 'env') {

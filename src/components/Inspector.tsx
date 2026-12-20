@@ -67,6 +67,7 @@ const KIND_LABELS: Record<BeatKind, string> = {
   traversal: '移动区间',
   combat: '战斗区间',
   custom: '自定义区间',
+  undecided: '待定区间',
 };
 
 export interface InspectorProps {
@@ -445,12 +446,28 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
   }
 
   const activePreset = TENSION_LABEL_PRESETS.find((preset) => preset.label === project.tension.label);
+  const undecidedCount = project.beats.filter((beat) => beat.kind === 'undecided').length;
 
   return (
     <section className="insp-card" aria-label="项目设置">
       <div className="insp-card-head">
         <h3>项目设置</h3>
       </div>
+
+      <p
+        className={`pending-beats${undecidedCount > 0 ? ' has-pending' : ''}`}
+        role="status"
+        aria-live="polite"
+        data-undecided-count={undecidedCount}
+      >
+        <span className="pending-beats-label">待定区间</span>
+        <strong className="pending-beats-count">{undecidedCount} 个</strong>
+        <span className="pending-beats-hint">
+          {undecidedCount > 0
+            ? '可在元素属性中把待定区间确定为移动、战斗或自定义区间。'
+            : '所有区间类型已确定。'}
+        </span>
+      </p>
 
       <label className="field">
         <span className="field-label">标题</span>
@@ -978,6 +995,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
             <option value="traversal">移动区间</option>
             <option value="combat">战斗区间</option>
             <option value="custom">自定义区间</option>
+            <option value="undecided">待定区间</option>
           </select>
         </label>
         <label className="field">
@@ -995,21 +1013,29 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
         </label>
       </div>
 
-      <ColorField
-        label="填充颜色"
-        value={effectiveColor}
-        presets={BEAT_PRESETS}
-        allowDefault
-        isDefault={beat.color === undefined}
-        onPick={setBeatColor}
-        onReset={resetBeatColor}
-        onLiveBegin={() => edit.begin()}
-        onLiveColor={liveBeatColor}
-        onLiveEnd={() => edit.end()}
-      />
-      {beat.kind === 'combat' && beat.color === undefined ? (
-        <p className="field-hint">切换类型会恢复该类型的默认颜色。</p>
-      ) : null}
+      {beat.kind === 'undecided' ? (
+        <p className="field-hint undecided-hint">
+          待定区间使用斜线占位样式，可先填写时间、标签、备注与敌人；确定后请在「类型」中改为移动、战斗或自定义区间。
+        </p>
+      ) : (
+        <>
+          <ColorField
+            label="填充颜色"
+            value={effectiveColor}
+            presets={BEAT_PRESETS}
+            allowDefault
+            isDefault={beat.color === undefined}
+            onPick={setBeatColor}
+            onReset={resetBeatColor}
+            onLiveBegin={() => edit.begin()}
+            onLiveColor={liveBeatColor}
+            onLiveEnd={() => edit.end()}
+          />
+          {beat.kind === 'combat' && beat.color === undefined ? (
+            <p className="field-hint">切换类型会恢复该类型的默认颜色。</p>
+          ) : null}
+        </>
+      )}
 
       <div className="field">
         <span className="field-label">敌人标签</span>

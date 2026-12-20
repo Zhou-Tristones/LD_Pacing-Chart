@@ -46,7 +46,7 @@ function numField(obj: Record<string, unknown>, key: string, path: string): numb
 }
 
 function isBeatKind(value: unknown): value is BeatKind {
-  return value === 'traversal' || value === 'combat' || value === 'custom';
+  return value === 'traversal' || value === 'combat' || value === 'custom' || value === 'undecided';
 }
 
 function isLabelLayout(value: unknown): value is LabelLayout {
@@ -78,10 +78,10 @@ function tensionStyleValue(
 /**
  * Validate and normalize an imported / autosaved project.
  * Accepts v1 projects (0–100 emotion scale), v2 projects (older curve/point style
- * limits) and v3–v6 projects. Everything is written back as version 7; a legacy
+ * limits) and v3–v7 projects. Everything is written back as version 8; a legacy
  * `display.showAxes` field is ignored because axes are no longer drawn, older files
  * without `enemyPresets` receive the default library, and points without an `event`
- * keep an empty event note.
+ * keep an empty event note. The undecided Beat kind is preserved, without a custom colour.
  * Throws a user-facing Chinese error message when the data is not a valid project.
  */
 export function parseProject(input: unknown): Project {
@@ -93,9 +93,10 @@ export function parseProject(input: unknown): Project {
     o.version !== 4 &&
     o.version !== 5 &&
     o.version !== 6 &&
-    o.version !== 7
+    o.version !== 7 &&
+    o.version !== 8
   ) {
-    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6 与 7）`);
+    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7 与 8）`);
   }
   const legacyScale = o.version === 1;
   const legacyStyle = o.version === 1 || o.version === 2;
@@ -134,7 +135,7 @@ export function parseProject(input: unknown): Project {
 
     let kind: BeatKind = 'traversal';
     if (b.kind !== undefined) {
-      if (!isBeatKind(b.kind)) fail(`${path}.kind 只能是 traversal / combat / custom`);
+      if (!isBeatKind(b.kind)) fail(`${path}.kind 只能是 traversal / combat / custom / undecided`);
       kind = b.kind;
     }
     let labelLayout: LabelLayout = 'auto';
@@ -177,7 +178,7 @@ export function parseProject(input: unknown): Project {
     usedBeatIds.add(id);
 
     const beat: Beat = { id, startMs, endMs, kind, label, labelLayout, enemies };
-    if (color) beat.color = color;
+    if (color && kind !== 'undecided') beat.color = color;
     if (typeof b.note === 'string') beat.note = b.note;
     return beat;
   });
@@ -291,7 +292,7 @@ export function parseProject(input: unknown): Project {
   };
 
   return {
-    version: 7,
+    version: 8,
     title,
     durationMs,
     enemyPresets,
