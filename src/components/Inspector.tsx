@@ -1009,7 +1009,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
 
       {beat.kind === 'undecided' ? (
         <p className="field-hint undecided-hint">
-          待定区间使用斜线占位样式，可先填写时间、标签、备注与敌人；确定后请在「类型」中改为移动、战斗或自定义区间。
+          待定区间使用斜线占位样式，可先填写时间、标签与标签方向；确定后请在「类型」中改为移动、战斗或自定义区间。
         </p>
       ) : (
         <>
@@ -1031,159 +1031,163 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
         </>
       )}
 
-      <div className="field">
-        <span className="field-label">敌人标签</span>
-        {beat.enemies.length === 0 ? (
-          <p className="empty-text">还没有敌人标签。点击预设或输入自定义名称添加。</p>
-        ) : (
-          <ul className="enemy-list">
-            {beat.enemies.map((tag, tagIndex) => (
-              <li key={tag.id} className="enemy-row">
-                <DraftInput
-                  value={tag.name}
-                  onCommit={(raw) => commitEnemyName(tag.id, raw)}
-                  onBegin={() => edit.begin()}
-                  onEnd={() => edit.end()}
-                  ariaLabel={`敌人标签名称 ${tag.name}`}
-                  className="enemy-name-input"
-                  maxLength={24}
-                  selectOnFocus
-                />
-                <span className="count-prefix" aria-hidden="true">
-                  ×
-                </span>
-                <DraftInput
-                  value={tag.count !== undefined ? String(tag.count) : ''}
-                  onCommit={(raw) => commitEnemyCount(tag.id, raw)}
-                  onBegin={() => edit.begin()}
-                  onEnd={() => edit.end()}
-                  ariaLabel={`${tag.name} 的数量，留空表示 1`}
-                  className="enemy-count-input"
-                  placeholder="1"
-                  inputMode="numeric"
-                  maxLength={4}
-                  selectOnFocus
-                />
-                <button
-                  type="button"
-                  className="icon-btn"
-                  disabled={tagIndex === 0}
-                  onClick={() => onEdit((cur) => moveEnemyTag(cur, beat.id, tag.id, -1))}
-                  aria-label={`上移 ${tag.name}`}
-                  title="上移"
-                >
-                  ↑
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  disabled={tagIndex === beat.enemies.length - 1}
-                  onClick={() => onEdit((cur) => moveEnemyTag(cur, beat.id, tag.id, 1))}
-                  aria-label={`下移 ${tag.name}`}
-                  title="下移"
-                >
-                  ↓
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn danger"
-                  onClick={() => onEdit((cur) => removeEnemyTag(cur, beat.id, tag.id))}
-                  aria-label={`移除 ${tag.name}`}
-                  title="移除"
-                >
-                  ×
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      <div className="field">
-        <span className="field-label">添加敌人</span>
-        <div className="preset-row">
-          {project.enemyPresets.length === 0 ? (
-            <span className="preset-empty">预设库为空，添加敌人时会自动收集到这里。</span>
-          ) : (
-            project.enemyPresets.map((name) => (
-              <span key={name} className="enemy-preset">
-                <button
-                  type="button"
-                  className="btn btn-small btn-preset"
-                  disabled={hasEnemy(name)}
-                  onClick={() => addPresetEnemy(name)}
-                  title={hasEnemy(name) ? '已添加' : `添加 ${name}`}
-                >
-                  {name}
-                </button>
-                <button
-                  type="button"
-                  className="enemy-preset-delete"
-                  onClick={() => removePresetEnemy(name)}
-                  aria-label={`删除预设 ${name}`}
-                  title={`从预设库删除 ${name}`}
-                >
-                  <svg
-                    className="enemy-preset-delete-icon"
-                    viewBox="0 0 12 12"
-                    width="8"
-                    height="8"
-                    aria-hidden="true"
-                    focusable="false"
-                  >
-                    <path
-                      d="M2.5 2.5 9.5 9.5M9.5 2.5 2.5 9.5"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
+      {beat.kind === 'undecided' ? null : (
+        <>
+          <div className="field">
+            <span className="field-label">敌人标签</span>
+            {beat.enemies.length === 0 ? (
+              <p className="empty-text">还没有敌人标签。点击预设或输入自定义名称添加。</p>
+            ) : (
+              <ul className="enemy-list">
+                {beat.enemies.map((tag, tagIndex) => (
+                  <li key={tag.id} className="enemy-row">
+                    <DraftInput
+                      value={tag.name}
+                      onCommit={(raw) => commitEnemyName(tag.id, raw)}
+                      onBegin={() => edit.begin()}
+                      onEnd={() => edit.end()}
+                      ariaLabel={`敌人标签名称 ${tag.name}`}
+                      className="enemy-name-input"
+                      maxLength={24}
+                      selectOnFocus
                     />
-                  </svg>
-                </button>
-              </span>
-            ))
-          )}
-        </div>
-        <div className="add-row">
-          <input
-            type="text"
-            className="field-input"
-            value={newEnemy}
-            onChange={(e) => setNewEnemy(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                addCustomEnemy();
-              }
-            }}
-            placeholder="自定义标签…"
-            aria-label="自定义敌人标签名称"
-            maxLength={ENEMY_NAME_MAX_LENGTH}
-            autoComplete="off"
-          />
-          <button type="button" className="btn btn-small" onClick={addCustomEnemy}>
-            添加
-          </button>
-        </div>
-        <p className="field-hint">
-          每个战斗 Beat 下方会显示一张敌人卡片：左列名称、右列数量（统一为 ×N，数量为 1 时也显示 ×1）。自定义添加的敌人会收入预设库，预设右上角的 × 只删除预设。
-        </p>
-      </div>
+                    <span className="count-prefix" aria-hidden="true">
+                      ×
+                    </span>
+                    <DraftInput
+                      value={tag.count !== undefined ? String(tag.count) : ''}
+                      onCommit={(raw) => commitEnemyCount(tag.id, raw)}
+                      onBegin={() => edit.begin()}
+                      onEnd={() => edit.end()}
+                      ariaLabel={`${tag.name} 的数量，留空表示 1`}
+                      className="enemy-count-input"
+                      placeholder="1"
+                      inputMode="numeric"
+                      maxLength={4}
+                      selectOnFocus
+                    />
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={tagIndex === 0}
+                      onClick={() => onEdit((cur) => moveEnemyTag(cur, beat.id, tag.id, -1))}
+                      aria-label={`上移 ${tag.name}`}
+                      title="上移"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={tagIndex === beat.enemies.length - 1}
+                      onClick={() => onEdit((cur) => moveEnemyTag(cur, beat.id, tag.id, 1))}
+                      aria-label={`下移 ${tag.name}`}
+                      title="下移"
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn danger"
+                      onClick={() => onEdit((cur) => removeEnemyTag(cur, beat.id, tag.id))}
+                      aria-label={`移除 ${tag.name}`}
+                      title="移除"
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
 
-      <label className="field">
-        <span className="field-label">备注</span>
-        <DraftInput
-          value={beat.note ?? ''}
-          onCommit={commitNote}
-          onBegin={() => edit.begin()}
-          onEnd={() => edit.end()}
-          ariaLabel="区间备注"
-          placeholder="可选的设计备注，不会显示在导出图中"
-          multiline
-          rows={2}
-          maxLength={240}
-        />
-      </label>
+          <div className="field">
+            <span className="field-label">添加敌人</span>
+            <div className="preset-row">
+              {project.enemyPresets.length === 0 ? (
+                <span className="preset-empty">预设库为空，添加敌人时会自动收集到这里。</span>
+              ) : (
+                project.enemyPresets.map((name) => (
+                  <span key={name} className="enemy-preset">
+                    <button
+                      type="button"
+                      className="btn btn-small btn-preset"
+                      disabled={hasEnemy(name)}
+                      onClick={() => addPresetEnemy(name)}
+                      title={hasEnemy(name) ? '已添加' : `添加 ${name}`}
+                    >
+                      {name}
+                    </button>
+                    <button
+                      type="button"
+                      className="enemy-preset-delete"
+                      onClick={() => removePresetEnemy(name)}
+                      aria-label={`删除预设 ${name}`}
+                      title={`从预设库删除 ${name}`}
+                    >
+                      <svg
+                        className="enemy-preset-delete-icon"
+                        viewBox="0 0 12 12"
+                        width="8"
+                        height="8"
+                        aria-hidden="true"
+                        focusable="false"
+                      >
+                        <path
+                          d="M2.5 2.5 9.5 9.5M9.5 2.5 2.5 9.5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    </button>
+                  </span>
+                ))
+              )}
+            </div>
+            <div className="add-row">
+              <input
+                type="text"
+                className="field-input"
+                value={newEnemy}
+                onChange={(e) => setNewEnemy(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addCustomEnemy();
+                  }
+                }}
+                placeholder="自定义标签…"
+                aria-label="自定义敌人标签名称"
+                maxLength={ENEMY_NAME_MAX_LENGTH}
+                autoComplete="off"
+              />
+              <button type="button" className="btn btn-small" onClick={addCustomEnemy}>
+                添加
+              </button>
+            </div>
+            <p className="field-hint">
+              每个战斗 Beat 下方会显示一张敌人卡片：左列名称、右列数量（统一为 ×N，数量为 1 时也显示 ×1）。自定义添加的敌人会收入预设库，预设右上角的 × 只删除预设。
+            </p>
+          </div>
+
+          <label className="field">
+            <span className="field-label">备注</span>
+            <DraftInput
+              value={beat.note ?? ''}
+              onCommit={commitNote}
+              onBegin={() => edit.begin()}
+              onEnd={() => edit.end()}
+              ariaLabel="区间备注"
+              placeholder="可选的设计备注，不会显示在导出图中"
+              multiline
+              rows={2}
+              maxLength={240}
+            />
+          </label>
+        </>
+      )}
 
       <div className="action-row">
         <button type="button" className="btn btn-small" onClick={handleSplit} title="在中点拆分（快捷键 S）">
