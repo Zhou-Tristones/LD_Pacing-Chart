@@ -83,11 +83,12 @@ function tensionStyleValue(
 /**
  * Validate and normalize an imported / autosaved project.
  * Accepts v1 projects (0–100 emotion scale), v2 projects (older curve/point style
- * limits) and v3–v8 projects. Everything is written back as version 9; a legacy
+ * limits) and v3–v9 projects. Everything is written back as version 10; a legacy
  * `display.showAxes` field is ignored because axes are no longer drawn, older files
  * without `enemyPresets` receive the default library, and points without an `event`
  * keep an empty event note. The undecided Beat kind is preserved, without a custom colour.
- * The undecided environment kind is preserved the same way.
+ * The undecided environment kind is preserved the same way, and an optional
+ * environment note is kept as plain text.
  * Throws a user-facing Chinese error message when the data is not a valid project.
  */
 export function parseProject(input: unknown): Project {
@@ -101,9 +102,10 @@ export function parseProject(input: unknown): Project {
     o.version !== 6 &&
     o.version !== 7 &&
     o.version !== 8 &&
-    o.version !== 9
+    o.version !== 9 &&
+    o.version !== 10
   ) {
-    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7、8 与 9）`);
+    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7、8、9 与 10）`);
   }
   const legacyScale = o.version === 1;
   const legacyStyle = o.version === 1 || o.version === 2;
@@ -226,6 +228,7 @@ export function parseProject(input: unknown): Project {
     usedEnvIds.add(id);
     const env: EnvSegment = { id, startMs, endMs, kind, label };
     if (kind !== 'undecided') env.color = color || COLORS.custom;
+    if (typeof e.note === 'string') env.note = e.note;
     return env;
   });
   environments.sort((a, b) => a.startMs - b.startMs);
@@ -306,7 +309,7 @@ export function parseProject(input: unknown): Project {
   };
 
   return {
-    version: 9,
+    version: 10,
     title,
     durationMs,
     enemyPresets,

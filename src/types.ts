@@ -30,6 +30,7 @@ export interface EnvSegment {
   label: string;
   /** Optional fill override. Omitted by undecided placeholders. */
   color?: string;
+  note?: string;
 }
 
 export interface TensionPoint {
@@ -56,8 +57,8 @@ export interface DisplayOptions {
 }
 
 export interface Project {
-  /** v9 adds the undecided environment kind; v1–v8 files are migrated on import. */
-  version: 9;
+  /** v10 adds notes on environment segments; v1–v9 files are migrated on import. */
+  version: 10;
   title: string;
   durationMs: number;
   /** Labels offered as shortcuts in the “add enemy” area. Existing Beat tags are independent. */

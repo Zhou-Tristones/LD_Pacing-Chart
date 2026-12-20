@@ -1321,6 +1321,17 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
     return true;
   }
 
+  function commitNote(raw: string): boolean {
+    const note = raw.trim();
+    edit.live((cur) =>
+      updateEnv(cur, env.id, (e) => {
+        if (note) e.note = note;
+        else delete e.note;
+      }),
+    );
+    return true;
+  }
+
   function setEnvColor(color: string) {
     onEdit((cur) =>
       updateEnv(cur, env.id, (e) => {
@@ -1466,7 +1477,7 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
 
       {env.kind === 'undecided' ? (
         <p className="field-hint undecided-hint">
-          待定区间使用斜线占位样式，可先填写时间与环境名称，记下后续构想；确定后请在「类型」中改为环境段。
+          待定区间使用斜线占位样式，可先填写时间、环境名称与备注，记下后续构想；确定后请在「类型」中改为环境段。
         </p>
       ) : (
         <ColorField
@@ -1479,6 +1490,21 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
           onLiveEnd={() => edit.end()}
         />
       )}
+
+      <label className="field">
+        <span className="field-label">备注</span>
+        <DraftInput
+          value={env.note ?? ''}
+          onCommit={commitNote}
+          onBegin={() => edit.begin()}
+          onEnd={() => edit.end()}
+          ariaLabel="环境段备注"
+          placeholder="可选的设计备注，不会显示在导出图中"
+          multiline
+          rows={2}
+          maxLength={240}
+        />
+      </label>
 
       <div className="action-row">
         <button type="button" className="btn btn-small" onClick={handleSplit} title="在中点拆成两个环境段">

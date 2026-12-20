@@ -317,7 +317,7 @@ export function deleteEnv(project: Project, envId: string): EnvDeleteResult | nu
   const mergeLeft = left?.kind === 'undecided';
   const mergeRight = right?.kind === 'undecided';
   const alreadyBlank =
-    current.kind === 'undecided' && current.label === '' && !current.color;
+    current.kind === 'undecided' && current.label === '' && !current.color && !current.note;
   if (alreadyBlank && !mergeLeft && !mergeRight) return null;
 
   const cleared = cloneProject(project);
@@ -325,6 +325,7 @@ export function deleteEnv(project: Project, envId: string): EnvDeleteResult | nu
   target.kind = 'undecided';
   target.label = '';
   delete target.color;
+  delete target.note;
 
   if (mergeLeft && left) {
     let next = mergeEnvLeft(cleared, envId);
@@ -698,7 +699,7 @@ export function makeSampleProject(): Project {
     showMetricScale: true,
   };
   return {
-    version: 9,
+  version: 10,
     title: '关卡节奏示例',
     durationMs: 528000,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],
@@ -722,7 +723,7 @@ export function makeBlankProject(): Project {
   const p1 = newId('pt');
   const p2 = newId('pt');
   return {
-    version: 9,
+  version: 10,
     title: '未命名关卡',
     durationMs: 120000,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],

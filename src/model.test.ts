@@ -41,7 +41,7 @@ function must<T>(value: T | null | undefined): T {
 describe('project factories', () => {
   it('builds the 13-beat reference sample', () => {
     const p = makeSampleProject();
-    expect(p.version).toBe(9);
+    expect(p.version).toBe(10);
     expect(p.durationMs).toBe(528000);
     expect(p.beats).toHaveLength(13);
     expect(p.environments).toHaveLength(4);
@@ -64,7 +64,7 @@ describe('project factories', () => {
 
   it('builds the blank template', () => {
     const p = makeBlankProject();
-    expect(p.version).toBe(9);
+    expect(p.version).toBe(10);
     expect(p.durationMs).toBe(120000);
     expect(p.beats.map((b) => [b.startMs, b.endMs])).toEqual([
       [0, 30000],
@@ -233,7 +233,9 @@ describe('split and merge operations', () => {
   });
 
   it('splits an environment segment and copies label and color', () => {
-    const p = makeSampleProject();
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.environments[0].note = '原始环境备注';
+    });
     const res = must(splitEnv(p, 'env-1', 20000));
     expect(res.project.environments).toHaveLength(5);
     expect(res.project.environments[0].endMs).toBe(20000);
@@ -244,6 +246,8 @@ describe('split and merge operations', () => {
       label: 'OUTDOOR',
       color: '#c1dafc',
     });
+    expect(res.project.environments[0].note).toBe('原始环境备注');
+    expect(res.project.environments[1].note).toBeUndefined();
     expect(splitEnv(p, 'env-1', 100)).toBeNull();
     expect(splitEnv(p, 'nope', 1000)).toBeNull();
   });
@@ -458,6 +462,15 @@ describe('split and merge operations', () => {
     expect(right.environments[1].label).toBe('OUTDOOR');
     expect(mergeEnvLeft(p, 'env-1')).toBe(p);
     expect(mergeEnvRight(p, 'env-4')).toBe(p);
+
+    const noted = updateProject(p, (draft) => {
+      draft.environments[0].note = '左侧备注';
+      draft.environments[1].note = '被并入左段的备注';
+      draft.environments[2].note = '被并入右段的备注';
+      draft.environments[3].note = '右侧备注';
+    });
+    expect(mergeEnvLeft(noted, 'env-2').environments[0].note).toBe('左侧备注');
+    expect(mergeEnvRight(noted, 'env-3').environments[2].note).toBe('右侧备注');
   });
 
   it('splits an undecided environment without copying a color', () => {
@@ -490,6 +503,7 @@ describe('split and merge operations', () => {
     const p = updateProject(makeSampleProject(), (draft) => {
       draft.environments[1].label = '洞穴';
       draft.environments[1].color = '#123456';
+      draft.environments[1].note = '待定备注';
     });
     const result = deleteEnv(p, 'env-2');
     expect(result).not.toBeNull();
@@ -504,11 +518,20 @@ describe('split and merge operations', () => {
       label: '',
     });
     expect('color' in cleared.environments[1]).toBe(false);
+    expect('note' in cleared.environments[1]).toBe(false);
     expect(cleared.beats).toEqual(p.beats);
     expect(cleared.tension).toEqual(p.tension);
     expect(p.environments[1]).toMatchObject({ kind: 'environment', label: '洞穴', color: '#123456' });
     expect(deleteEnv(cleared, 'env-2')).toBeNull();
     expect(deleteEnv(p, 'missing')).toBeNull();
+
+    const notedPlaceholder = updateProject(cleared, (draft) => {
+      draft.environments[1].note = '只有备注';
+    });
+    const clearedNote = deleteEnv(notedPlaceholder, 'env-2');
+    expect(clearedNote).not.toBeNull();
+    expect(clearedNote!.survivorId).toBe('env-2');
+    expect('note' in clearedNote!.project.environments[1]).toBe(false);
   });
 
   it('deleteEnv merges into a left undecided environment and keeps its content', () => {
