@@ -148,6 +148,46 @@ describe('beat and environment boundaries', () => {
     expect(moveBeatBoundary(p, 13, 1000)).toBe(p);
   });
 
+  it('lets a neighbouring Beat collapse an undecided Beat to zero and remove it', () => {
+    const rightPending = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[2].kind = 'undecided';
+      draft.beats[2].label = '';
+      draft.beats[2].enemies = [];
+    });
+    const rightCollapsed = moveBeatBoundary(rightPending, 2, 83338);
+    expect(rightCollapsed.beats.some((b) => b.id === 'beat-3')).toBe(false);
+    expect(rightCollapsed.beats.find((b) => b.id === 'beat-2')).toMatchObject({
+      startMs: 42811,
+      endMs: 83338,
+    });
+    expect(rightCollapsed.beats.find((b) => b.id === 'beat-4')?.startMs).toBe(83338);
+
+    const leftPending = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[1].kind = 'undecided';
+      draft.beats[1].label = '';
+      draft.beats[1].enemies = [];
+    });
+    const leftCollapsed = moveBeatBoundary(leftPending, 1, 70210);
+    expect(leftCollapsed.beats.some((b) => b.id === 'beat-2')).toBe(false);
+    expect(leftCollapsed.beats.find((b) => b.id === 'beat-1')?.endMs).toBe(70210);
+    expect(leftCollapsed.beats.find((b) => b.id === 'beat-3')?.startMs).toBe(70210);
+  });
+
+  it('keeps a zero-length undecided placeholder during a drag preview', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[2].kind = 'undecided';
+      draft.beats[2].label = '';
+      draft.beats[2].enemies = [];
+    });
+    const preview = moveBeatBoundary(p, 2, 83338, false);
+    expect(preview.beats.find((b) => b.id === 'beat-3')).toMatchObject({
+      startMs: 83338,
+      endMs: 83338,
+      kind: 'undecided',
+    });
+    expect(preview.beats.find((b) => b.id === 'beat-2')?.endMs).toBe(83338);
+  });
+
   it('moves and clamps environment boundaries', () => {
     const p = makeSampleProject();
     const next = moveEnvBoundary(p, 1, 60000);
@@ -197,6 +237,21 @@ describe('split and merge operations', () => {
     expect(res.project.beats[0].kind).toBe('undecided');
     expect(res.project.beats[1].kind).toBe('undecided');
     expect('color' in res.project.beats[1]).toBe(false);
+  });
+
+  it('splits a tiny undecided Beat down to one millisecond per side', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[1].kind = 'undecided';
+      draft.beats[1].label = '';
+      draft.beats[1].enemies = [];
+      draft.beats[1].endMs = 42813;
+      draft.beats[2].startMs = 42813;
+    });
+    const res = must(splitBeat(p, 'beat-2', 42812));
+    expect(res.project.beats[1]).toMatchObject({ startMs: 42811, endMs: 42812, kind: 'undecided' });
+    expect(res.project.beats[2]).toMatchObject({ startMs: 42812, endMs: 42813, kind: 'undecided' });
+    expect(splitBeat(p, 'beat-2', 42811)).toBeNull();
+    expect(splitBeat(p, 'beat-2', 42813)).toBeNull();
   });
 
   it('prefers a decided kind when merging an undecided beat with a decided one', () => {
@@ -953,6 +1008,26 @@ describe('beat locking', () => {
     });
   });
 
+  it('consumes an entire undecided buffer and removes it when a locked Beat slides over', () => {
+    const base = makeSampleProject();
+    const beat2 = base.beats[1];
+    const pendingRight = updateProject(base, (draft) => {
+      draft.beats[2].kind = 'undecided';
+      draft.beats[2].label = '';
+      draft.beats[2].enemies = [];
+      draft.tension.points = draft.tension.points.filter((pt) => pt.t <= 70210 || pt.t >= 83338);
+    });
+    const locked = setBeatLocked(pendingRight, beat2.id, true);
+    const moved = moveLockedBeat(locked, beat2.id, 83338 - 70210);
+    expect(moved.beats.some((b) => b.id === 'beat-3')).toBe(false);
+    expect(moved.beats.find((b) => b.id === beat2.id)).toMatchObject({
+      startMs: 42811 + (83338 - 70210),
+      endMs: 83338,
+      locked: true,
+    });
+    expect(moved.beats.find((b) => b.id === 'beat-4')?.startMs).toBe(83338);
+  });
+
   it('moves owned control points with the locked Beat and stops before foreign points', () => {
     const p = makeSampleProject();
     const beat2 = p.beats[1];
@@ -1106,6 +1181,34 @@ describe('duration changes', () => {
     expect(() => setDuration(blank, 100000, 'extend')).not.toThrow();
     expect(() => setDuration(blank, 90249, 'extend')).toThrow('时长过短');
     expect(() => setDuration(blank, 1000000, 'scale')).not.toThrow();
+  });
+
+  it('drops a trailing undecided Beat when extend shrinks it to zero', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[12].kind = 'undecided';
+      draft.beats[12].label = '';
+      draft.beats[12].enemies = [];
+    });
+    const next = setDuration(p, 510306, 'extend');
+    expect(next.durationMs).toBe(510306);
+    expect(next.beats).toHaveLength(12);
+    expect(next.beats[11]).toMatchObject({ id: 'beat-12', endMs: 510306 });
+    expect(next.environments[3].endMs).toBe(510306);
+  });
+
+  it('does not enforce the 0.25-second minimum on undecided Beats during scaling', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.beats.forEach((beat, index) => {
+        if (index === 9 || index === 11) return;
+        beat.kind = 'undecided';
+        beat.label = '';
+        beat.enemies = [];
+      });
+    });
+    const scaled = setDuration(p, 3000, 'scale');
+    expect(scaled.beats).toHaveLength(13);
+    expect(scaled.beats[1].kind).toBe('undecided');
+    expect(scaled.beats[1].endMs).toBeGreaterThan(scaled.beats[1].startMs);
   });
 });
 

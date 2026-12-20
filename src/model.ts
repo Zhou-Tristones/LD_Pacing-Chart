@@ -109,6 +109,25 @@ function blankUndecidedBeat(startMs: number, endMs: number): Beat {
   };
 }
 
+/** Minimum duration for a Beat. Undecided placeholders may collapse all the way to zero. */
+export function minBeatDuration(beat: Pick<Beat, 'kind'>): number {
+  return beat.kind === 'undecided' ? 0 : MIN_BEAT_MS;
+}
+
+/**
+ * Drop zero-length undecided Beats after a drag preview reaches its final state. A placeholder
+ * shrinks out of the timeline when a neighbouring Beat covers it completely.
+ */
+export function removeCollapsedUndecidedBeats(project: Project): Project {
+  const collapsed = (beat: Beat) => beat.kind === 'undecided' && beat.endMs <= beat.startMs;
+  if (!project.beats.some(collapsed)) return project;
+  const next = cloneProject(project);
+  next.beats = next.beats.filter((beat) => !collapsed(beat));
+  if (next.beats.length === 0) return project;
+  normalizePointOwnerForProject(next);
+  return next;
+}
+
 /**
  * Lock or unlock one Beat. Locking the final Beat appends a short undecided buffer Beat
  * (and extends the final environment segment) so the locked Beat can still be translated.
@@ -151,10 +170,10 @@ export function moveLockedBeat(project: Project, beatId: string, deltaMs: number
   const right = project.beats[idx + 1];
   if (delta > 0) {
     if (!right || right.kind !== 'undecided') return project;
-    delta = Math.min(delta, right.endMs - right.startMs - MIN_BEAT_MS);
+    delta = Math.min(delta, right.endMs - right.startMs);
   } else {
     if (!left || left.kind !== 'undecided') return project;
-    delta = Math.max(delta, -(left.endMs - left.startMs - MIN_BEAT_MS));
+    delta = Math.max(delta, -(left.endMs - left.startMs));
   }
   if (delta === 0) return project;
 
@@ -200,24 +219,41 @@ export function moveLockedBeat(project: Project, beatId: string, deltaMs: number
   for (const point of next.tension.points) {
     if (ownerByPoint.get(point.id) === beatId) point.t += delta;
   }
+  next.beats = next.beats.filter((beat) => !(beat.kind === 'undecided' && beat.endMs <= beat.startMs));
+  if (next.beats.length === 0) return project;
   normalizePointOwnerForProject(next);
   return next;
 }
 
 /** Move the shared boundary between beats[boundaryIndex - 1] and beats[boundaryIndex]. */
-export function moveBeatBoundary(project: Project, boundaryIndex: number, timeMs: number): Project {
+export function moveBeatBoundary(
+  project: Project,
+  boundaryIndex: number,
+  timeMs: number,
+  collapse = true,
+): Project {
   const beats = project.beats;
   if (boundaryIndex <= 0 || boundaryIndex >= beats.length) return project;
   const prev = beats[boundaryIndex - 1];
   const nextBeat = beats[boundaryIndex];
   if (prev.locked || nextBeat.locked) return project;
-  const min = prev.startMs + MIN_BEAT_MS;
-  const max = nextBeat.endMs - MIN_BEAT_MS;
+  const min = prev.startMs + minBeatDuration(prev);
+  const max = nextBeat.endMs - minBeatDuration(nextBeat);
   const t = clamp(Math.round(timeMs), min, Math.max(min, max));
   if (t === prev.endMs && t === nextBeat.startMs) return project;
   const next = cloneProject(project);
   next.beats[boundaryIndex - 1].endMs = t;
   next.beats[boundaryIndex].startMs = t;
+  if (collapse) {
+    next.beats = next.beats.filter(
+      (beat, index) =>
+        !(
+          beat.kind === 'undecided' &&
+          beat.endMs <= beat.startMs &&
+          (index === boundaryIndex - 1 || index === boundaryIndex)
+        ),
+    );
+  }
   normalizePointOwnerForProject(next);
   return next;
 }
@@ -247,7 +283,8 @@ export function splitBeat(
   const beat = project.beats[idx];
   if (beat.locked) return null;
   const at = Math.round(atMs);
-  if (at - beat.startMs < MIN_BEAT_MS || beat.endMs - at < MIN_BEAT_MS) return null;
+  const minSide = beat.kind === 'undecided' ? 1 : MIN_BEAT_MS;
+  if (at - beat.startMs < minSide || beat.endMs - at < minSide) return null;
   const next = cloneProject(project);
   const target = next.beats[idx];
   const right: Beat = {
@@ -677,6 +714,7 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
     }
     let minDuration = MIN_DURATION_MS;
     for (const b of project.beats) {
+      if (b.kind === 'undecided') continue;
       const len = b.endMs - b.startMs;
       if (len > 0) minDuration = Math.max(minDuration, Math.ceil((MIN_BEAT_MS / len) * old));
     }
@@ -699,6 +737,8 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
     }
     next.beats[0].startMs = 0;
     next.beats[next.beats.length - 1].endMs = newDuration;
+    next.beats = next.beats.filter((beat) => !(beat.kind === 'undecided' && beat.endMs <= beat.startMs));
+    if (next.beats.length === 0) throw new Error('时长过短：缩放后没有可用的 Beat');
     for (const e of next.environments) {
       e.startMs = scale(e.startMs);
       e.endMs = scale(e.endMs);
@@ -706,7 +746,7 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
     next.environments[0].startMs = 0;
     next.environments[next.environments.length - 1].endMs = newDuration;
     for (let i = 1; i < next.beats.length; i++) {
-      if (next.beats[i].endMs - next.beats[i].startMs < MIN_BEAT_MS) {
+      if (next.beats[i].kind !== 'undecided' && next.beats[i].endMs - next.beats[i].startMs < MIN_BEAT_MS) {
         throw new Error('时长过短：缩放后有 beat 小于最小长度，请先合并分段');
       }
     }
@@ -731,7 +771,7 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
   }
   const minEnd = Math.max(
     MIN_DURATION_MS,
-    lastBeat.startMs + MIN_BEAT_MS,
+    lastBeat.startMs + minBeatDuration(lastBeat),
     lastEnv.startMs + MIN_ENV_MS,
   );
   if (newDuration < minEnd) {
@@ -741,6 +781,9 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
   next.durationMs = newDuration;
   next.beats[next.beats.length - 1].endMs = newDuration;
   next.environments[next.environments.length - 1].endMs = newDuration;
+  if (lastBeat.kind === 'undecided' && newDuration === lastBeat.startMs && next.beats.length > 1) {
+    next.beats.pop();
+  }
 
   const oldPts = next.tension.points;
   if (newDuration < old) {

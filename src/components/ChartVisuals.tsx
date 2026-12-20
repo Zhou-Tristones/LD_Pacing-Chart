@@ -447,7 +447,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
                 strokeWidth={BEAT_STROKE}
                 strokeDasharray={beat.kind === 'undecided' ? UNDECIDED_BORDER_DASH : undefined}
               />
-              {placement && beat.label.trim() ? (
+              {placement && beat.kind !== 'undecided' && beat.label.trim() ? (
                 <g clipPath={`url(#${idPrefix}-beat-clip-${i})`}>
                   {placement.orientation === 'horizontal' ? (
                     <ChartText

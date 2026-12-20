@@ -375,7 +375,12 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       }
       const result = splitBeat(project, sel.id, Math.round((beat.startMs + beat.endMs) / 2));
       if (!result) {
-        notify('区间太短，无法在中点拆分（每段至少 0.25 秒）', 'error');
+        notify(
+          beat.kind === 'undecided'
+            ? '区间太短，无法在中点拆分（每段至少 1 毫秒）'
+            : '区间太短，无法在中点拆分（每段至少 0.25 秒）',
+          'error',
+        );
         return;
       }
       applyImmediate(() => result.project);

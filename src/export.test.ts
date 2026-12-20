@@ -68,6 +68,8 @@ describe('standalone SVG export', () => {
     const project = makeSampleProject();
     project.beats[1].kind = 'undecided';
     project.beats[1].color = '#ff0000';
+    project.beats[1].label = 'HIDDEN_PENDING_LABEL';
+    project.beats[2].label = 'VISIBLE_LABEL';
     const markup = buildSvgMarkup(project);
     expect(markup).toContain('<pattern id="export-undecided-hatch"');
     expect(markup).toContain('patternTransform="rotate(45)"');
@@ -80,6 +82,8 @@ describe('standalone SVG export', () => {
     expect(border).toContain(`stroke="${COLORS.ink}"`);
     expect(border).toContain('stroke-width="1.5"');
     expect(markup.match(/<g[^>]*data-enemy-card="/g)?.length).toBe(6);
+    expect(markup).not.toContain('HIDDEN_PENDING_LABEL');
+    expect(markup).toContain('VISIBLE_LABEL');
   });
 
   it('renders undecided environments with a hatch pattern and dashed border', () => {

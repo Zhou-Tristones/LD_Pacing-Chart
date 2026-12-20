@@ -21,6 +21,7 @@ import {
   mergeBeatRight,
   mergeEnvLeft,
   mergeEnvRight,
+  minBeatDuration,
   moveBeatBoundary,
   moveEnvBoundary,
   moveEnemyTag,
@@ -692,6 +693,7 @@ interface BeatSectionProps extends BaseProps {
 function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: BeatSectionProps) {
   const total = project.beats.length;
   const locked = beat.locked === true;
+  const nextBeat = index < total - 1 ? project.beats[index + 1] : null;
   const effectiveColor = beat.color ?? DEFAULT_BEAT_COLOR[beat.kind];
   const [newEnemy, setNewEnemy] = useState('');
 
@@ -739,15 +741,25 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
       notify('持续时间格式无效，例如 0\'27"', 'error');
       return false;
     }
-    if (ms < MIN_BEAT_MS) {
-      notify('持续时间过短：每个区间至少 0.25 秒', 'error');
+    const minDuration = minBeatDuration(beat);
+    if (ms < minDuration) {
+      notify(
+        beat.kind === 'undecided'
+          ? '持续时间过短：待定区间最短为 0 秒'
+          : '持续时间过短：每个区间至少 0.25 秒',
+        'error',
+      );
       return false;
     }
-    if (index < total - 1) {
-      const nextBeat = project.beats[index + 1];
+    if (nextBeat) {
       const targetEnd = beat.startMs + ms;
-      if (targetEnd > nextBeat.endMs - MIN_BEAT_MS) {
-        notify('持续时间过长：下一区间至少需要保留 0.25 秒', 'error');
+      if (targetEnd > nextBeat.endMs - minBeatDuration(nextBeat)) {
+        notify(
+          nextBeat.kind === 'undecided'
+            ? '持续时间过长：下一待定区间最短为 0 秒'
+            : '持续时间过长：下一区间至少需要保留 0.25 秒',
+          'error',
+        );
         return false;
       }
       edit.live((cur) => moveBeatBoundary(cur, index + 1, targetEnd));
@@ -886,7 +898,12 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
     const at = Math.round((beat.startMs + beat.endMs) / 2);
     const result = splitBeat(project, beat.id, at);
     if (!result) {
-      notify('区间太短，无法在中点拆分（每段至少 0.25 秒）', 'error');
+      notify(
+        beat.kind === 'undecided'
+          ? '区间太短，无法在中点拆分（每段至少 1 毫秒）'
+          : '区间太短，无法在中点拆分（每段至少 0.25 秒）',
+        'error',
+      );
       return;
     }
     onEdit(() => result.project);
@@ -960,18 +977,20 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
       ) : null}
 
       <fieldset className="insp-lockable" disabled={locked}>
-      <label className="field">
-        <span className="field-label">区间标签</span>
-        <DraftInput
-          value={beat.label}
-          onCommit={commitLabel}
-          onBegin={() => edit.begin()}
-          onEnd={() => edit.end()}
-          ariaLabel="区间标签"
-          placeholder="如 RIDE / PLATFORMING / BOSS ARENA"
-          maxLength={40}
-        />
-      </label>
+      {beat.kind === 'undecided' ? null : (
+        <label className="field">
+          <span className="field-label">区间标签</span>
+          <DraftInput
+            value={beat.label}
+            onCommit={commitLabel}
+            onBegin={() => edit.begin()}
+            onEnd={() => edit.end()}
+            ariaLabel="区间标签"
+            placeholder="如 RIDE / PLATFORMING / BOSS ARENA"
+            maxLength={40}
+          />
+        </label>
+      )}
 
       <p className="field-hint">
         起止时间与相邻分段共用边界，修改会联动相邻分段；持续时间可直接输入（如 0'27"；纯数字按分钟解析，27'' 表示 27 秒）。
@@ -1024,7 +1043,9 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
           selectOnFocus
           title={
             index < total - 1
-              ? '输入本区间持续时间（如 0\'27"）；修改会移动结束边界，下一区间至少保留 0.25 秒'
+              ? nextBeat?.kind === 'undecided'
+                ? '输入本区间持续时间（如 0\'27"）；修改会移动结束边界，下一待定区间可被压缩到 0 秒并自动移除'
+                : '输入本区间持续时间（如 0\'27"）；修改会移动结束边界，下一区间至少保留 0.25 秒'
               : '输入本区间持续时间（如 0\'18"）；最后一段会同步改变总时长'
           }
         />
@@ -1045,24 +1066,26 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
             <option value="undecided">待定区间</option>
           </select>
         </label>
-        <label className="field">
-          <span className="field-label">标签方向</span>
-          <select
-            className="field-input"
-            value={beat.labelLayout}
-            onChange={(e) => setLabelLayout(e.target.value as LabelLayout)}
-            aria-label="标签方向"
-          >
-            <option value="auto">自动</option>
-            <option value="horizontal">水平</option>
-            <option value="vertical">竖排</option>
-          </select>
-        </label>
+        {beat.kind === 'undecided' ? null : (
+          <label className="field">
+            <span className="field-label">标签方向</span>
+            <select
+              className="field-input"
+              value={beat.labelLayout}
+              onChange={(e) => setLabelLayout(e.target.value as LabelLayout)}
+              aria-label="标签方向"
+            >
+              <option value="auto">自动</option>
+              <option value="horizontal">水平</option>
+              <option value="vertical">竖排</option>
+            </select>
+          </label>
+        )}
       </div>
 
       {beat.kind === 'undecided' ? (
         <p className="field-hint undecided-hint">
-          待定区间使用斜线占位样式，可先填写时间、标签、标签方向与备注，记下后续构想；确定后请在「类型」中改为移动、战斗或自定义区间。
+          待定区间使用斜线占位样式，可先填写时间与备注，记下后续构想；确定后请在「类型」中改为移动、战斗或自定义区间。
         </p>
       ) : (
         <>

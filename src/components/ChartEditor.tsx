@@ -23,6 +23,7 @@ import {
   moveEnvBoundary,
   moveLockedBeat,
   moveTensionPoint,
+  removeCollapsedUndecidedBeats,
   snapTimeMs,
 } from '../model';
 import { isPointLocked, isTimeInLockedBeat } from '../ownership';
@@ -424,9 +425,9 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
         toleranceMs: e.altKey ? 0 : snapToleranceMs(base, 10),
         excludeBeatBoundaryIndex: drag.boundaryIndex,
       });
-      const preview = moveBeatBoundary(base, drag.boundaryIndex, snap);
+      const preview = moveBeatBoundary(base, drag.boundaryIndex, snap, false);
       const t = preview.beats[drag.boundaryIndex - 1].endMs;
-      edit.live((cur) => moveBeatBoundary(cur, drag.boundaryIndex, snap));
+      edit.live((cur) => moveBeatBoundary(cur, drag.boundaryIndex, snap, false));
       setTip({ x: timeToX(t, layout, base.durationMs), y: p.y, text: formatTime(t) });
       return;
     }
@@ -472,8 +473,23 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     } catch {
       // ignore
     }
-    if (cancelled) edit.cancel();
-    else edit.end();
+    if (cancelled) {
+      edit.cancel();
+    } else {
+      if (drag.kind === 'beat-boundary') {
+        const left = project.beats[drag.boundaryIndex - 1];
+        const right = project.beats[drag.boundaryIndex];
+        const leftCollapsed = left?.kind === 'undecided' && left.endMs <= left.startMs;
+        const rightCollapsed = right?.kind === 'undecided' && right.endMs <= right.startMs;
+        edit.live((cur) => removeCollapsedUndecidedBeats(cur));
+        if (leftCollapsed && right && !rightCollapsed) {
+          onSelect({ type: 'beat', id: right.id });
+        } else if (rightCollapsed && left && !leftCollapsed) {
+          onSelect({ type: 'beat', id: left.id });
+        }
+      }
+      edit.end();
+    }
     setDragging(false);
     setTip(null);
     if (!cancelled) {
