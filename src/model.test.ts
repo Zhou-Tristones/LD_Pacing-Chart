@@ -3,6 +3,7 @@ import {
   addEnemyPreset,
   addEnemyTag,
   addTensionPoint,
+  deleteBeat,
   mergeBeatLeft,
   mergeBeatRight,
   mergeEnvLeft,
@@ -12,7 +13,6 @@ import {
   moveEnemyTag,
   moveTensionPoint,
   normalizePointTimes,
-  removeBeat,
   removeEnemyPreset,
   removeEnemyTag,
   removeEnv,
@@ -248,7 +248,7 @@ describe('split and merge operations', () => {
     expect(splitEnv(p, 'nope', 1000)).toBeNull();
   });
 
-  it('merges beats left and right; removeBeat turns the beat into a blank placeholder', () => {
+  it('merges beats left and right; deleteBeat turns the beat into a blank placeholder', () => {
     const p = makeSampleProject();
     const left = mergeBeatLeft(p, 'beat-2');
     expect(left.beats).toHaveLength(12);
@@ -268,7 +268,10 @@ describe('split and merge operations', () => {
       beat.color = '#123456';
       beat.note = '测试备注';
     });
-    const cleared = removeBeat(decorated, 'beat-2');
+    const result = deleteBeat(decorated, 'beat-2');
+    expect(result).not.toBeNull();
+    const cleared = result!.project;
+    expect(result!.survivorId).toBe('beat-2');
     expect(cleared.beats).toHaveLength(13);
     expect(cleared.beats.map((b) => b.id)).toEqual(p.beats.map((b) => b.id));
     expect(cleared.beats[1]).toMatchObject({
@@ -286,8 +289,131 @@ describe('split and merge operations', () => {
     expect(cleared.tension).toEqual(p.tension);
     expect(cleared.enemyPresets).toEqual(p.enemyPresets);
     expect(p.beats[1].kind).toBe('combat');
-    expect(removeBeat(cleared, 'beat-2')).toBe(cleared);
-    expect(removeBeat(p, 'missing')).toBe(p);
+    expect(deleteBeat(cleared, 'beat-2')).toBeNull();
+    expect(deleteBeat(p, 'missing')).toBeNull();
+  });
+
+  it('merges into a left undecided neighbour and keeps that placeholder content', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      const left = draft.beats[0];
+      left.kind = 'undecided';
+      delete left.color;
+      left.label = '左侧待定';
+      left.labelLayout = 'vertical';
+      left.note = '保留左侧备注';
+      left.enemies = [{ id: 'left-enemy', name: 'LEFT', count: 2 }];
+      draft.beats[1].kind = 'custom';
+      draft.beats[1].label = '将被清空';
+    });
+    const result = deleteBeat(p, 'beat-2');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('beat-1');
+    expect(result!.project.beats).toHaveLength(12);
+    expect(result!.project.beats[0]).toMatchObject({
+      id: 'beat-1',
+      startMs: 0,
+      endMs: 70210,
+      kind: 'undecided',
+      label: '左侧待定',
+      labelLayout: 'vertical',
+      note: '保留左侧备注',
+      enemies: [{ id: 'left-enemy', name: 'LEFT', count: 2 }],
+    });
+    expect('color' in result!.project.beats[0]).toBe(false);
+    expect(result!.project.beats.some((beat) => beat.id === 'beat-2')).toBe(false);
+    expect(result!.project.beats[1]).toMatchObject({ id: 'beat-3', startMs: 70210 });
+    expect(result!.project.durationMs).toBe(p.durationMs);
+    expect(result!.project.environments).toEqual(p.environments);
+    expect(result!.project.tension).toEqual(p.tension);
+    expect(result!.project.enemyPresets).toEqual(p.enemyPresets);
+  });
+
+  it('merges into a right undecided neighbour when the left side is decided', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      const right = draft.beats[2];
+      right.kind = 'undecided';
+      delete right.color;
+      right.label = '右侧待定';
+      right.labelLayout = 'vertical';
+      right.note = '保留右侧备注';
+      right.enemies = [{ id: 'right-enemy', name: 'RIGHT', count: 3 }];
+      draft.beats[1].kind = 'custom';
+      draft.beats[1].label = '将被清空';
+    });
+    const result = deleteBeat(p, 'beat-2');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('beat-3');
+    expect(result!.project.beats).toHaveLength(12);
+    expect(result!.project.beats[0]).toMatchObject({ id: 'beat-1', endMs: 42811, kind: 'traversal' });
+    expect(result!.project.beats[1]).toMatchObject({
+      id: 'beat-3',
+      startMs: 42811,
+      endMs: 83338,
+      kind: 'undecided',
+      label: '右侧待定',
+      labelLayout: 'vertical',
+      note: '保留右侧备注',
+      enemies: [{ id: 'right-enemy', name: 'RIGHT', count: 3 }],
+    });
+    expect('color' in result!.project.beats[1]).toBe(false);
+    expect(result!.project.beats.some((beat) => beat.id === 'beat-2')).toBe(false);
+    expect(result!.project.durationMs).toBe(p.durationMs);
+  });
+
+  it('merges both undecided neighbours into one placeholder, preferring the left content', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[0].kind = 'undecided';
+      delete draft.beats[0].color;
+      draft.beats[0].label = '左待定';
+      draft.beats[0].note = '左备注';
+      draft.beats[1].kind = 'undecided';
+      delete draft.beats[1].color;
+      draft.beats[1].label = '将删除';
+      draft.beats[1].note = '将被清空';
+      draft.beats[2].kind = 'undecided';
+      delete draft.beats[2].color;
+      draft.beats[2].label = '右待定';
+      draft.beats[2].note = '右备注';
+    });
+    const result = deleteBeat(p, 'beat-2');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('beat-1');
+    expect(result!.project.beats).toHaveLength(11);
+    expect(result!.project.beats[0]).toMatchObject({
+      id: 'beat-1',
+      startMs: 0,
+      endMs: 83338,
+      kind: 'undecided',
+      label: '左待定',
+      note: '左备注',
+      enemies: [],
+    });
+    expect('color' in result!.project.beats[0]).toBe(false);
+    expect(result!.project.beats.some((beat) => beat.id === 'beat-2' || beat.id === 'beat-3')).toBe(false);
+    expect(result!.project.beats[1]).toMatchObject({ id: 'beat-4', startMs: 83338 });
+    expect(result!.project.durationMs).toBe(p.durationMs);
+  });
+
+  it('merges an already blank placeholder when it touches another placeholder', () => {
+    const blanked = deleteBeat(makeSampleProject(), 'beat-2')!.project;
+    const withLeft = updateBeat(blanked, 'beat-1', (beat) => {
+      beat.kind = 'undecided';
+      delete beat.color;
+      beat.label = '左占位';
+    });
+    const result = deleteBeat(withLeft, 'beat-2');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('beat-1');
+    expect(result!.project.beats).toHaveLength(12);
+    expect(result!.project.beats[0]).toMatchObject({
+      id: 'beat-1',
+      startMs: 0,
+      endMs: 70210,
+      kind: 'undecided',
+      label: '左占位',
+    });
+    expect(result!.project.beats.some((beat) => beat.id === 'beat-2')).toBe(false);
+    expect(result!.project.durationMs).toBe(withLeft.durationMs);
   });
 
   it('keeps at least one environment segment; a single beat becomes a placeholder', () => {
@@ -295,7 +421,9 @@ describe('split and merge operations', () => {
       p.beats = [{ ...p.beats[0], endMs: p.durationMs }];
       p.environments = [{ ...p.environments[0], endMs: p.durationMs }];
     });
-    const cleared = removeBeat(single, single.beats[0].id);
+    const result = deleteBeat(single, single.beats[0].id);
+    expect(result).not.toBeNull();
+    const cleared = result!.project;
     expect(cleared.beats).toHaveLength(1);
     expect(cleared.beats[0]).toMatchObject({
       id: single.beats[0].id,

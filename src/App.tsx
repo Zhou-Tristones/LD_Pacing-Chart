@@ -17,7 +17,7 @@ import { applyTheme, loadTheme, nextTheme, persistTheme, type Theme } from './th
 import {
   makeBlankProject,
   makeSampleProject,
-  removeBeat,
+  deleteBeat,
   removeEnv,
   removeTensionPoint,
   splitBeat,
@@ -331,10 +331,10 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     if (sel.type === 'beat') {
       const index = project.beats.findIndex((beat) => beat.id === sel.id);
       if (index < 0) return;
-      const next = removeBeat(project, sel.id);
-      if (next === project) return;
-      applyImmediate(() => next);
-      select({ type: 'beat', id: sel.id });
+      const result = deleteBeat(project, sel.id);
+      if (!result) return;
+      applyImmediate(() => result.project);
+      select({ type: 'beat', id: result.survivorId });
       return;
     }
     if (sel.type === 'env') {

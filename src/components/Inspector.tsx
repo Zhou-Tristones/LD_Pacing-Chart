@@ -24,7 +24,7 @@ import {
   moveEnvBoundary,
   moveEnemyTag,
   moveTensionPoint,
-  removeBeat,
+  deleteBeat,
   removeEnv,
   removeEnemyPreset,
   removeEnemyTag,
@@ -892,10 +892,10 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
   }
 
   function handleDelete() {
-    const next = removeBeat(project, beat.id);
-    if (next === project) return;
-    onEdit(() => next);
-    onSelect({ type: 'beat', id: beat.id });
+    const result = deleteBeat(project, beat.id);
+    if (!result) return;
+    onEdit(() => result.project);
+    onSelect({ type: 'beat', id: result.survivorId });
   }
 
   return (
@@ -1211,13 +1211,13 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
           type="button"
           className="btn btn-small btn-danger"
           onClick={handleDelete}
-          title="清空内容并设为待定区间（快捷键 Delete）"
+          title="清空内容并设为待定区间；相邻待定区间会自动合并（快捷键 Delete）"
         >
           删除
         </button>
       </div>
       <p className="field-hint">
-        拆分会在时间中点新建一个分段，右侧留空；删除会保留时间边界并把该区间清空为待定区间。这些操作都可以撤销。
+        拆分会在时间中点新建一个分段，右侧留空；删除会保留时间边界并把该区间清空为待定区间，相邻的待定区间会自动合并。这些操作都可以撤销。
       </p>
     </section>
   );

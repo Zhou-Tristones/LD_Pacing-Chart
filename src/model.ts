@@ -207,33 +207,54 @@ export function mergeBeatRight(project: Project, beatId: string): Project {
   return next;
 }
 
+export interface BeatDeleteResult {
+  project: Project;
+  /** The Beat that should stay selected after the delete/merge. */
+  survivorId: string;
+}
+
 /**
- * Delete-key semantics: keep the Beat's time range but clear its content and turn
- * it into an undecided placeholder. Explicit merges still use mergeBeatLeft/Right.
+ * Delete-key semantics: clear the Beat into an undecided placeholder without
+ * removing its time range. When an adjacent Beat is already undecided, merge
+ * into that neighbour instead (preferring the left one when both sides are
+ * placeholders). Only an already blank placeholder with no placeholder
+ * neighbour is a no-op.
  */
-export function removeBeat(project: Project, beatId: string): Project {
+export function deleteBeat(project: Project, beatId: string): BeatDeleteResult | null {
   const idx = project.beats.findIndex((b) => b.id === beatId);
-  if (idx < 0) return project;
+  if (idx < 0) return null;
   const current = project.beats[idx];
-  if (
+  const left = project.beats[idx - 1];
+  const right = project.beats[idx + 1];
+  const mergeLeft = left?.kind === 'undecided';
+  const mergeRight = right?.kind === 'undecided';
+  const alreadyBlank =
     current.kind === 'undecided' &&
     current.label === '' &&
     current.labelLayout === 'auto' &&
     current.enemies.length === 0 &&
     !current.color &&
-    !current.note
-  ) {
-    return project;
-  }
-  const next = cloneProject(project);
-  const target = next.beats[idx];
+    !current.note;
+  if (alreadyBlank && !mergeLeft && !mergeRight) return null;
+
+  const cleared = cloneProject(project);
+  const target = cleared.beats[idx];
   target.kind = 'undecided';
   target.label = '';
   target.labelLayout = 'auto';
   target.enemies = [];
   delete target.color;
   delete target.note;
-  return next;
+
+  if (mergeLeft && left) {
+    let next = mergeBeatLeft(cleared, beatId);
+    if (mergeRight && right) next = mergeBeatLeft(next, right.id);
+    return { project: next, survivorId: left.id };
+  }
+  if (mergeRight && right) {
+    return { project: mergeBeatRight(cleared, beatId), survivorId: right.id };
+  }
+  return { project: cleared, survivorId: beatId };
 }
 
 export function mergeEnvLeft(project: Project, envId: string): Project {
