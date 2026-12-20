@@ -1009,7 +1009,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
 
       {beat.kind === 'undecided' ? (
         <p className="field-hint undecided-hint">
-          待定区间使用斜线占位样式，可先填写时间、标签与标签方向；确定后请在「类型」中改为移动、战斗或自定义区间。
+          待定区间使用斜线占位样式，可先填写时间、标签、标签方向与备注，记下后续构想；确定后请在「类型」中改为移动、战斗或自定义区间。
         </p>
       ) : (
         <>
@@ -1172,22 +1172,23 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
             </p>
           </div>
 
-          <label className="field">
-            <span className="field-label">备注</span>
-            <DraftInput
-              value={beat.note ?? ''}
-              onCommit={commitNote}
-              onBegin={() => edit.begin()}
-              onEnd={() => edit.end()}
-              ariaLabel="区间备注"
-              placeholder="可选的设计备注，不会显示在导出图中"
-              multiline
-              rows={2}
-              maxLength={240}
-            />
-          </label>
         </>
       )}
+
+      <label className="field">
+        <span className="field-label">备注</span>
+        <DraftInput
+          value={beat.note ?? ''}
+          onCommit={commitNote}
+          onBegin={() => edit.begin()}
+          onEnd={() => edit.end()}
+          ariaLabel="区间备注"
+          placeholder="可选的设计备注，不会显示在导出图中"
+          multiline
+          rows={2}
+          maxLength={240}
+        />
+      </label>
 
       <div className="action-row">
         <button type="button" className="btn btn-small" onClick={handleSplit} title="在中点拆分（快捷键 S）">
