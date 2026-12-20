@@ -3,6 +3,7 @@ import { DEFAULT_ENEMY_PRESETS, ENEMY_NAME_MAX_LENGTH, findEnemyPresetIndex } fr
 import { newId } from './ids';
 import {
   COLORS,
+  LOCK_TAIL_BUFFER_MS,
   MIN_BEAT_MS,
   MIN_DURATION_MS,
   MIN_ENV_MS,
@@ -10,6 +11,15 @@ import {
   TENSION_STYLE_LIMITS,
   gridStepMs,
 } from './layout';
+import {
+  boundaryBeatsAt,
+  defaultOwnerBeatIdAt,
+  isPointLocked,
+  isTimeInLockedBeat,
+  normalizePointOwnerForProject,
+  resolvePointOwnerBeatId,
+  wouldPointBeLockedAt,
+} from './ownership';
 import {
   DEFAULT_TENSION_LABEL,
   TENSION_MAX,
@@ -41,14 +51,17 @@ export function cloneProject(project: Project): Project {
 export function updateProject(project: Project, mutate: (draft: Project) => void): Project {
   const next = cloneProject(project);
   mutate(next);
+  normalizePointOwnerForProject(next);
   return next;
 }
 
 export function updateBeat(project: Project, beatId: string, mutate: (beat: Beat) => void): Project {
   const idx = project.beats.findIndex((b) => b.id === beatId);
   if (idx < 0) return project;
+  if (project.beats[idx].locked) return project;
   const next = cloneProject(project);
   mutate(next.beats[idx]);
+  normalizePointOwnerForProject(next);
   return next;
 }
 
@@ -84,12 +97,120 @@ export function setTensionLabel(project: Project, rawLabel: string): Project {
   });
 }
 
+function blankUndecidedBeat(startMs: number, endMs: number): Beat {
+  return {
+    id: newId('beat'),
+    startMs,
+    endMs,
+    kind: 'undecided',
+    label: '',
+    labelLayout: 'auto',
+    enemies: [],
+  };
+}
+
+/**
+ * Lock or unlock one Beat. Locking the final Beat appends a short undecided buffer Beat
+ * (and extends the final environment segment) so the locked Beat can still be translated.
+ */
+export function setBeatLocked(project: Project, beatId: string, locked: boolean): Project {
+  const source = project.beats.find((b) => b.id === beatId);
+  if (!source || source.kind === 'undecided') return project;
+  if ((source.locked === true) === locked) return project;
+  const next = cloneProject(project);
+  const target = next.beats.find((b) => b.id === beatId);
+  if (!target) return project;
+  if (locked) target.locked = true;
+  else delete target.locked;
+  if (locked && next.beats[next.beats.length - 1].id === beatId) {
+    const start = next.durationMs;
+    const end = start + LOCK_TAIL_BUFFER_MS;
+    next.beats.push(blankUndecidedBeat(start, end));
+    next.durationMs = end;
+    next.environments[next.environments.length - 1].endMs = end;
+  }
+  normalizePointOwnerForProject(next);
+  return next;
+}
+
+/**
+ * Translate a locked Beat as a rigid block. The leading edge may only slide into an
+ * adjacent undecided Beat; the trailing edge either consumes part of that buffer or
+ * leaves a fresh undecided buffer behind. Owned control points travel with the Beat.
+ */
+export function moveLockedBeat(project: Project, beatId: string, deltaMs: number): Project {
+  const idx = project.beats.findIndex((b) => b.id === beatId);
+  if (idx < 0) return project;
+  const source = project.beats[idx];
+  if (!source.locked || source.kind === 'undecided') return project;
+  let delta = Math.round(deltaMs);
+  if (delta === 0 || !Number.isFinite(delta)) return project;
+  const start = source.startMs;
+  const end = source.endMs;
+  const left = project.beats[idx - 1];
+  const right = project.beats[idx + 1];
+  if (delta > 0) {
+    if (!right || right.kind !== 'undecided') return project;
+    delta = Math.min(delta, right.endMs - right.startMs - MIN_BEAT_MS);
+  } else {
+    if (!left || left.kind !== 'undecided') return project;
+    delta = Math.max(delta, -(left.endMs - left.startMs - MIN_BEAT_MS));
+  }
+  if (delta === 0) return project;
+
+  const ownerByPoint = new Map(
+    project.tension.points.map((point) => [point.id, resolvePointOwnerBeatId(project, point)]),
+  );
+  const foreign = project.tension.points.filter((point) => ownerByPoint.get(point.id) !== beatId);
+  if (delta > 0) {
+    for (const point of foreign) {
+      if (point.t >= end) delta = Math.min(delta, Math.max(0, point.t - end - 1));
+    }
+  } else {
+    const move = -delta;
+    let maxMove = move;
+    for (const point of foreign) {
+      if (point.t <= start) maxMove = Math.min(maxMove, start - point.t - 1);
+    }
+    delta = -Math.max(0, maxMove);
+  }
+  if (delta === 0) return project;
+
+  const next = cloneProject(project);
+  const target = next.beats[idx];
+  if (delta > 0) {
+    // Shrink the trailing undecided Beat from its left edge.
+    next.beats[idx + 1].startMs += delta;
+    if (left && left.kind === 'undecided') {
+      next.beats[idx - 1].endMs += delta;
+    } else {
+      next.beats.splice(idx, 0, blankUndecidedBeat(start, start + delta));
+    }
+  } else {
+    // Shrink the leading undecided Beat from its right edge.
+    next.beats[idx - 1].endMs += delta;
+    if (right && right.kind === 'undecided') {
+      next.beats[idx + 1].startMs += delta;
+    } else {
+      next.beats.splice(idx + 1, 0, blankUndecidedBeat(end + delta, end));
+    }
+  }
+  target.startMs += delta;
+  target.endMs += delta;
+  for (const point of next.tension.points) {
+    if (ownerByPoint.get(point.id) === beatId) point.t += delta;
+  }
+  normalizePointOwnerForProject(next);
+  return next;
+}
+
 /** Move the shared boundary between beats[boundaryIndex - 1] and beats[boundaryIndex]. */
 export function moveBeatBoundary(project: Project, boundaryIndex: number, timeMs: number): Project {
   const beats = project.beats;
   if (boundaryIndex <= 0 || boundaryIndex >= beats.length) return project;
   const prev = beats[boundaryIndex - 1];
   const nextBeat = beats[boundaryIndex];
+  if (prev.locked || nextBeat.locked) return project;
   const min = prev.startMs + MIN_BEAT_MS;
   const max = nextBeat.endMs - MIN_BEAT_MS;
   const t = clamp(Math.round(timeMs), min, Math.max(min, max));
@@ -97,6 +218,7 @@ export function moveBeatBoundary(project: Project, boundaryIndex: number, timeMs
   const next = cloneProject(project);
   next.beats[boundaryIndex - 1].endMs = t;
   next.beats[boundaryIndex].startMs = t;
+  normalizePointOwnerForProject(next);
   return next;
 }
 
@@ -123,6 +245,7 @@ export function splitBeat(
   const idx = project.beats.findIndex((b) => b.id === beatId);
   if (idx < 0) return null;
   const beat = project.beats[idx];
+  if (beat.locked) return null;
   const at = Math.round(atMs);
   if (at - beat.startMs < MIN_BEAT_MS || beat.endMs - at < MIN_BEAT_MS) return null;
   const next = cloneProject(project);
@@ -139,6 +262,7 @@ export function splitBeat(
   if (target.kind !== 'undecided' && target.color) right.color = target.color;
   target.endMs = at;
   next.beats.splice(idx + 1, 0, right);
+  normalizePointOwnerForProject(next);
   return { project: next, newBeatId: right.id };
 }
 
@@ -186,12 +310,14 @@ function inheritMergeKind(survivor: Beat, absorbed: Beat): void {
 export function mergeBeatLeft(project: Project, beatId: string): Project {
   const idx = project.beats.findIndex((b) => b.id === beatId);
   if (idx <= 0) return project;
+  if (project.beats[idx].locked || project.beats[idx - 1].locked) return project;
   const next = cloneProject(project);
   const beat = next.beats[idx];
   const left = next.beats[idx - 1];
   left.endMs = beat.endMs;
   inheritMergeKind(left, beat);
   next.beats.splice(idx, 1);
+  normalizePointOwnerForProject(next);
   return next;
 }
 
@@ -199,12 +325,14 @@ export function mergeBeatLeft(project: Project, beatId: string): Project {
 export function mergeBeatRight(project: Project, beatId: string): Project {
   const idx = project.beats.findIndex((b) => b.id === beatId);
   if (idx < 0 || idx >= project.beats.length - 1) return project;
+  if (project.beats[idx].locked || project.beats[idx + 1].locked) return project;
   const next = cloneProject(project);
   const beat = next.beats[idx];
   const right = next.beats[idx + 1];
   right.startMs = beat.startMs;
   inheritMergeKind(right, beat);
   next.beats.splice(idx, 1);
+  normalizePointOwnerForProject(next);
   return next;
 }
 
@@ -225,6 +353,7 @@ export function deleteBeat(project: Project, beatId: string): BeatDeleteResult |
   const idx = project.beats.findIndex((b) => b.id === beatId);
   if (idx < 0) return null;
   const current = project.beats[idx];
+  if (current.locked) return null;
   const left = project.beats[idx - 1];
   const right = project.beats[idx + 1];
   const mergeLeft = left?.kind === 'undecided';
@@ -250,11 +379,15 @@ export function deleteBeat(project: Project, beatId: string): BeatDeleteResult |
   if (mergeLeft && left) {
     let next = mergeBeatLeft(cleared, beatId);
     if (mergeRight && right) next = mergeBeatLeft(next, right.id);
+    normalizePointOwnerForProject(next);
     return { project: next, survivorId: left.id };
   }
   if (mergeRight && right) {
-    return { project: mergeBeatRight(cleared, beatId), survivorId: right.id };
+    const next = mergeBeatRight(cleared, beatId);
+    normalizePointOwnerForProject(next);
+    return { project: next, survivorId: right.id };
   }
+  normalizePointOwnerForProject(cleared);
   return { project: cleared, survivorId: beatId };
 }
 
@@ -437,6 +570,7 @@ export function moveTensionPoint(project: Project, pointId: string, tMs: number,
   const idx = project.tension.points.findIndex((p) => p.id === pointId);
   if (idx < 0) return project;
   const pts = project.tension.points;
+  if (isPointLocked(project, pts[idx])) return project;
   const lower = idx === 0 ? 0 : pts[idx - 1].t + MIN_POINT_GAP_MS;
   const upper = idx === pts.length - 1 ? project.durationMs : pts[idx + 1].t - MIN_POINT_GAP_MS;
   let t: number;
@@ -447,11 +581,13 @@ export function moveTensionPoint(project: Project, pointId: string, tMs: number,
     const fallbackUpper = idx === pts.length - 1 ? project.durationMs : pts[idx + 1].t;
     t = clamp(Math.round(tMs), fallbackLower, fallbackUpper);
   }
+  if (wouldPointBeLockedAt(project, pts[idx], t)) return project;
   const nextV = roundTensionValue(clamp(v, 0, TENSION_MAX));
   if (t === pts[idx].t && nextV === pts[idx].v) return project;
   const next = cloneProject(project);
   next.tension.points[idx].t = t;
   next.tension.points[idx].v = nextV;
+  normalizePointOwnerForProject(next);
   return next;
 }
 
@@ -461,6 +597,7 @@ export function addTensionPoint(
   v: number,
 ): { project: Project; pointId: string } | null {
   const t = clamp(Math.round(tMs), 0, project.durationMs);
+  if (isTimeInLockedBeat(project, t)) return null;
   const existing = project.tension.points;
   if (existing.some((p) => Math.abs(p.t - t) < MIN_POINT_GAP_MS)) return null;
   const point: TensionPoint = { id: newId('pt'), t, v: roundTensionValue(clamp(v, 0, TENSION_MAX)) };
@@ -473,7 +610,8 @@ export function addTensionPoint(
 }
 
 export function removeTensionPoint(project: Project, pointId: string): Project {
-  if (!project.tension.points.some((p) => p.id === pointId)) return project;
+  const target = project.tension.points.find((p) => p.id === pointId);
+  if (!target || isPointLocked(project, target)) return project;
   const next = cloneProject(project);
   next.tension.points = next.tension.points.filter((p) => p.id !== pointId);
   return next;
@@ -483,6 +621,7 @@ export function removeTensionPoint(project: Project, pointId: string): Project {
 export function setTensionEvent(project: Project, pointId: string, rawEvent: string): Project {
   const point = project.tension.points.find((p) => p.id === pointId);
   if (!point) return project;
+  if (isPointLocked(project, point)) return project;
   const event = normalizePointEvent(rawEvent);
   if (event === (point.event ?? '')) return project;
   return updateProject(project, (draft) => {
@@ -490,6 +629,30 @@ export function setTensionEvent(project: Project, pointId: string, rawEvent: str
     if (!target) return;
     if (event) target.event = event;
     else delete target.event;
+  });
+}
+
+/**
+ * Manually assign a boundary control point to one of its two adjacent Beats.
+ * Points on the outer endpoints or inside a Beat cannot be re-assigned.
+ * A locked owner or a locked target blocks ownership changes.
+ */
+export function setPointOwner(project: Project, pointId: string, beatId: string): Project {
+  const point = project.tension.points.find((p) => p.id === pointId);
+  if (!point) return project;
+  const pair = boundaryBeatsAt(project, point.t);
+  if (!pair || (pair[0].id !== beatId && pair[1].id !== beatId)) return project;
+  const currentOwner = resolvePointOwnerBeatId(project, point);
+  if (currentOwner && project.beats.find((b) => b.id === currentOwner)?.locked) return project;
+  if (project.beats.find((b) => b.id === beatId)?.locked) return project;
+  const defaultId = defaultOwnerBeatIdAt(project, point.t);
+  const storedOwner = beatId === defaultId ? undefined : beatId;
+  if ((point.ownerBeatId ?? undefined) === storedOwner) return project;
+  return updateProject(project, (draft) => {
+    const target = draft.tension.points.find((p) => p.id === pointId);
+    if (!target) return;
+    if (storedOwner) target.ownerBeatId = storedOwner;
+    else delete target.ownerBeatId;
   });
 }
 
@@ -509,6 +672,9 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
   if (newDuration < MIN_DURATION_MS) throw new Error('总时长不能小于 1 秒');
 
   if (mode === 'scale') {
+    if (project.beats.some((b) => b.locked)) {
+      throw new Error('存在已锁定的 Beat，无法等比缩放总时长；请先解锁');
+    }
     let minDuration = MIN_DURATION_MS;
     for (const b of project.beats) {
       const len = b.endMs - b.startMs;
@@ -553,12 +719,16 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
       next.tension.points.map((p) => ({ ...p, t: clamp(scale(p.t), 0, newDuration) })),
       newDuration,
     );
+    normalizePointOwnerForProject(next);
     return next;
   }
 
   // extend / shrink: only the final beat and final environment segment change.
   const lastBeat = project.beats[project.beats.length - 1];
   const lastEnv = project.environments[project.environments.length - 1];
+  if (lastBeat.locked) {
+    throw new Error('最后一个 Beat 已锁定，无法修改总时长；请先解锁');
+  }
   const minEnd = Math.max(
     MIN_DURATION_MS,
     lastBeat.startMs + MIN_BEAT_MS,
@@ -582,6 +752,7 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
     }
     next.tension.points = normalizePointTimes(kept, newDuration);
   }
+  normalizePointOwnerForProject(next);
   return next;
 }
 
@@ -699,7 +870,7 @@ export function makeSampleProject(): Project {
     showMetricScale: true,
   };
   return {
-  version: 10,
+  version: 11,
     title: '关卡节奏示例',
     durationMs: 528000,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],
@@ -723,7 +894,7 @@ export function makeBlankProject(): Project {
   const p1 = newId('pt');
   const p2 = newId('pt');
   return {
-  version: 10,
+  version: 11,
     title: '未命名关卡',
     durationMs: 120000,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],

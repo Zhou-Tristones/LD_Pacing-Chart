@@ -9,6 +9,7 @@ import {
   envXToTime,
   findBeatIndexAt,
   findEnvIndexAt,
+  gridStepMs,
   snapToleranceMs,
   tensionToY,
   timeToX,
@@ -20,9 +21,11 @@ import {
   addTensionPoint,
   moveBeatBoundary,
   moveEnvBoundary,
+  moveLockedBeat,
   moveTensionPoint,
   snapTimeMs,
 } from '../model';
+import { isPointLocked, isTimeInLockedBeat } from '../ownership';
 import type { EditControls, Notify, Project, Selection, TensionPoint } from '../types';
 import { ChartVisuals } from './ChartVisuals';
 import {
@@ -47,6 +50,13 @@ export interface ChartEditorProps {
 type DragState =
   | { kind: 'beat-boundary'; boundaryIndex: number; base: Project; pointerId: number }
   | { kind: 'env-boundary'; boundaryIndex: number; base: Project; pointerId: number }
+  | {
+      kind: 'beat-move';
+      beatId: string;
+      base: Project;
+      pointerId: number;
+      anchorTimeMs: number;
+    }
   | { kind: 'point'; pointId: string; base: Project; pointerId: number };
 
 interface Tip {
@@ -277,7 +287,9 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     const point = hitPointAt(p.x, p.y, project, layout);
     if (point) {
       onSelect({ type: 'point', id: point.id });
-      beginDrag({ kind: 'point', pointId: point.id, base: project, pointerId: e.pointerId }, e);
+      if (!isPointLocked(project, point)) {
+        beginDrag({ kind: 'point', pointId: point.id, base: project, pointerId: e.pointerId }, e);
+      }
       e.preventDefault();
       return;
     }
@@ -287,7 +299,9 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
       // Grabbing a shared boundary edits the interval to its left; bring that interval's
       // properties forward so the inspector always describes the object being adjusted.
       onSelect({ type: 'beat', id: project.beats[beatBoundary - 1].id });
-      beginDrag({ kind: 'beat-boundary', boundaryIndex: beatBoundary, base: project, pointerId: e.pointerId }, e);
+      if (!project.beats[beatBoundary - 1].locked && !project.beats[beatBoundary].locked) {
+        beginDrag({ kind: 'beat-boundary', boundaryIndex: beatBoundary, base: project, pointerId: e.pointerId }, e);
+      }
       e.preventDefault();
       return;
     }
@@ -325,7 +339,20 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
       const t = clamp(xToTime(p.x, layout, project.durationMs), 0, project.durationMs);
       const idx = findBeatIndexAt(project.beats, t);
       if (idx >= 0) {
-        onSelect({ type: 'beat', id: project.beats[idx].id });
+        const beat = project.beats[idx];
+        onSelect({ type: 'beat', id: beat.id });
+        if (beat.locked) {
+          beginDrag(
+            {
+              kind: 'beat-move',
+              beatId: beat.id,
+              base: project,
+              pointerId: e.pointerId,
+              anchorTimeMs: t,
+            },
+            e,
+          );
+        }
         return;
       }
     }
@@ -372,6 +399,24 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     const p = clientToSvg(e.clientX, e.clientY);
     if (!p) return;
     const { base } = drag;
+
+    if (drag.kind === 'beat-move') {
+      const baseBeat = base.beats.find((b) => b.id === drag.beatId);
+      if (!baseBeat) return;
+      const rawStart = baseBeat.startMs + (xToTime(p.x, layout, base.durationMs) - drag.anchorTimeMs);
+      const grid = gridStepMs(base.durationMs);
+      const snappedStart = e.altKey ? Math.round(rawStart) : Math.round(rawStart / grid) * grid;
+      const preview = moveLockedBeat(base, drag.beatId, snappedStart - baseBeat.startMs);
+      const moved = preview.beats.find((b) => b.id === drag.beatId);
+      if (!moved) return;
+      edit.live(preview);
+      setTip({
+        x: timeToX(moved.startMs, layout, base.durationMs),
+        y: p.y,
+        text: `${formatTime(moved.startMs)} – ${formatTime(moved.endMs)}`,
+      });
+      return;
+    }
 
     if (drag.kind === 'beat-boundary') {
       const raw = xToTime(p.x, layout, base.durationMs);
@@ -456,6 +501,10 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     // clicked time/value. Double-clicking on the curve likewise adds it right on the curve.
     const t = xToTime(p.x, layout, project.durationMs);
     const v = yToTension(p.y, layout);
+    if (isTimeInLockedBeat(project, t)) {
+      notify('该时间处于锁定区间内，不能添加控制点', 'error');
+      return;
+    }
     const result = addTensionPoint(project, t, v);
     if (!result) {
       notify('控制点太密了：与相邻点至少间隔 0.1 秒', 'error');
@@ -564,11 +613,30 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
 
       {/* Boundary hit zones */}
       <g data-layer="hit-zones">
+        {project.beats
+          .filter((beat) => beat.locked)
+          .map((beat) => (
+            <rect
+              key={`lm-${beat.id}`}
+              className="locked-beat-hit"
+              data-locked-beat-hit={beat.id}
+              x={timeToX(beat.startMs, layout, project.durationMs)}
+              y={layout.beatTop}
+              width={
+                timeToX(beat.endMs, layout, project.durationMs) -
+                timeToX(beat.startMs, layout, project.durationMs)
+              }
+              height={layout.beatHeight}
+              fill="transparent"
+            />
+          ))}
         {project.beats.map((beat, i) =>
           i === 0 ? null : (
             <rect
               key={`bh-${beat.id}`}
-              className="boundary-hit"
+              className={`boundary-hit${
+                project.beats[i - 1].locked || beat.locked ? ' is-locked' : ''
+              }`}
               x={timeToX(beat.startMs, layout, project.durationMs) - BOUNDARY_HIT_RADIUS}
               y={layout.beatTop - 2}
               width={BOUNDARY_HIT_RADIUS * 2}
@@ -593,7 +661,7 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
         {project.tension.points.map((pt) => (
           <circle
             key={`ph-${pt.id}`}
-            className="point-hit"
+            className={`point-hit${isPointLocked(project, pt) ? ' is-locked' : ''}`}
             cx={timeToX(pt.t, layout, project.durationMs)}
             cy={tensionToY(pt.v, layout)}
             r={pointHitRadius(project)}
@@ -601,6 +669,27 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
           />
         ))}
       </g>
+
+      {/* Lock badges (editor-only, never exported) */}
+      {project.beats.some((beat) => beat.locked) ? (
+        <g data-layer="lock-badges" pointerEvents="none">
+          {project.beats
+            .filter((beat) => beat.locked)
+            .map((beat) => {
+              const startX = timeToX(beat.startMs, layout, project.durationMs);
+              const endX = timeToX(beat.endMs, layout, project.durationMs);
+              const x = Math.max(startX + 2, endX - 24);
+              const y = layout.beatTop + 8;
+              return (
+                <g key={`lock-badge-${beat.id}`} data-lock-badge={beat.id} transform={`translate(${x} ${y})`}>
+                  <rect width="18" height="18" rx="4" fill="#ffffff" opacity="0.92" stroke={COLORS.accent} strokeWidth="1.2" />
+                  <rect x="4" y="8" width="10" height="8" rx="2" fill="none" stroke={COLORS.accent} strokeWidth="1.6" />
+                  <path d="M6 8V6a3 3 0 0 1 6 0v2" fill="none" stroke={COLORS.accent} strokeWidth="1.6" strokeLinecap="round" />
+                </g>
+              );
+            })}
+        </g>
+      ) : null}
 
       {/* Selection outlines (never exported) */}
       <g data-layer="selection" pointerEvents="none">

@@ -362,4 +362,16 @@ describe('standalone SVG export', () => {
   it('rejects rasterisation outside the browser', async () => {
     await expect(renderPngBlob(makeSampleProject(), 2)).rejects.toThrow('浏览器');
   });
+
+  it('keeps Beat locks and control point ownership out of the exported chart', () => {
+    const project = makeSampleProject();
+    const before = buildSvgMarkup(project);
+    const locked = makeSampleProject();
+    locked.beats[1].locked = true;
+    locked.tension.points[2].ownerBeatId = locked.beats[1].id;
+    const markup = buildSvgMarkup(locked);
+    expect(markup).toBe(before);
+    expect(markup).not.toContain('ownerBeatId');
+    expect(markup).not.toContain('locked');
+  });
 });

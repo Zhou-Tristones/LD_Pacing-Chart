@@ -23,6 +23,7 @@ import {
   splitBeat,
   splitEnv,
 } from './model';
+import { isPointLocked } from './ownership';
 import { tryParseProject } from './validate';
 import type {
   EditControls,
@@ -82,7 +83,7 @@ function describeSelection(project: Project, selection: Selection): string {
           : beat.kind === 'undecided'
             ? '待定区间'
             : '自定义区间';
-    return `BEAT ${index + 1} / ${project.beats.length} · ${kindLabel} · ${formatTime(beat.startMs)} – ${formatTime(beat.endMs)}`;
+    return `BEAT ${index + 1} / ${project.beats.length} · ${kindLabel}${beat.locked ? ' · 已锁定' : ''} · ${formatTime(beat.startMs)} – ${formatTime(beat.endMs)}`;
   }
   if (selection.type === 'env') {
     const index = project.environments.findIndex((env) => env.id === selection.id);
@@ -332,6 +333,10 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     if (sel.type === 'beat') {
       const index = project.beats.findIndex((beat) => beat.id === sel.id);
       if (index < 0) return;
+      if (project.beats[index].locked) {
+        notify('该区间已锁定，请先解锁后再删除', 'error');
+        return;
+      }
       const result = deleteBeat(project, sel.id);
       if (!result) return;
       applyImmediate(() => result.project);
@@ -343,6 +348,12 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       if (!result) return;
       applyImmediate(() => result.project);
       select({ type: 'env', id: result.survivorId });
+      return;
+    }
+    const point = project.tension.points.find((item) => item.id === sel.id);
+    if (!point) return;
+    if (isPointLocked(project, point)) {
+      notify('该控制点所属区间已锁定，请先解锁后再删除', 'error');
       return;
     }
     const next = removeTensionPoint(project, sel.id);
@@ -358,6 +369,10 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     if (sel.type === 'beat') {
       const beat = project.beats.find((item) => item.id === sel.id);
       if (!beat) return;
+      if (beat.locked) {
+        notify('该区间已锁定，请先解锁后再拆分', 'error');
+        return;
+      }
       const result = splitBeat(project, sel.id, Math.round((beat.startMs + beat.endMs) / 2));
       if (!result) {
         notify('区间太短，无法在中点拆分（每段至少 0.25 秒）', 'error');

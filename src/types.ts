@@ -20,6 +20,8 @@ export interface Beat {
   color?: string;
   enemies: EnemyTag[];
   note?: string;
+  /** Locked Beats freeze all of their contents; omitted means unlocked. */
+  locked?: boolean;
 }
 
 export interface EnvSegment {
@@ -41,6 +43,11 @@ export interface TensionPoint {
   v: number;
   /** Optional description of the event happening at this control point. */
   event?: string;
+  /**
+   * Explicit owner for a control point sitting on a shared Beat boundary. Only stored
+   * when the choice differs from the default ownership rule.
+   */
+  ownerBeatId?: string;
 }
 
 /** Adjustable visual style of the tension curve, in SVG user units. */
@@ -57,8 +64,8 @@ export interface DisplayOptions {
 }
 
 export interface Project {
-  /** v10 adds notes on environment segments; v1–v9 files are migrated on import. */
-  version: 10;
+  /** v11 adds Beat locking and control-point ownership; v1–v10 files are migrated on import. */
+  version: 11;
   title: string;
   durationMs: number;
   /** Labels offered as shortcuts in the “add enemy” area. Existing Beat tags are independent. */

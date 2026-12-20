@@ -12,12 +12,15 @@ import {
   moveBeatBoundary,
   moveEnvBoundary,
   moveEnemyTag,
+  moveLockedBeat,
   moveTensionPoint,
   normalizePointTimes,
   removeEnemyPreset,
   removeEnemyTag,
   removeTensionPoint,
+  setBeatLocked,
   setDuration,
+  setPointOwner,
   setTensionEvent,
   setTensionLabel,
   setTensionStyle,
@@ -32,6 +35,7 @@ import {
 } from './model';
 import { TENSION_STYLE_LIMITS } from './layout';
 import { DEFAULT_ENEMY_PRESETS } from './enemies';
+import { isPointLocked } from './ownership';
 
 function must<T>(value: T | null | undefined): T {
   if (value == null) throw new Error('expected a non-null value');
@@ -41,7 +45,7 @@ function must<T>(value: T | null | undefined): T {
 describe('project factories', () => {
   it('builds the 13-beat reference sample', () => {
     const p = makeSampleProject();
-    expect(p.version).toBe(10);
+    expect(p.version).toBe(11);
     expect(p.durationMs).toBe(528000);
     expect(p.beats).toHaveLength(13);
     expect(p.environments).toHaveLength(4);
@@ -64,7 +68,7 @@ describe('project factories', () => {
 
   it('builds the blank template', () => {
     const p = makeBlankProject();
-    expect(p.version).toBe(10);
+    expect(p.version).toBe(11);
     expect(p.durationMs).toBe(120000);
     expect(p.beats.map((b) => [b.startMs, b.endMs])).toEqual([
       [0, 30000],
@@ -808,6 +812,244 @@ describe('tension control points', () => {
     const crowd = Array.from({ length: 5 }, (_, i) => ({ id: `p${i}`, t: 0, v: i }));
     expect(normalizePointTimes(crowd, 300).map((pt) => pt.t)).toEqual([0, 75, 150, 225, 300]);
     expect(normalizePointTimes([], 1000)).toEqual([]);
+  });
+});
+
+describe('beat locking', () => {
+  it('locks and unlocks a determined Beat without changing geometry', () => {
+    const p = makeSampleProject();
+    const locked = setBeatLocked(p, p.beats[1].id, true);
+    expect(locked.beats[1].locked).toBe(true);
+    expect(locked.beats.map((b) => [b.startMs, b.endMs])).toEqual(
+      p.beats.map((b) => [b.startMs, b.endMs]),
+    );
+    expect(locked.durationMs).toBe(p.durationMs);
+    expect(locked.environments).toEqual(p.environments);
+    expect(p.beats[1].locked).toBeUndefined();
+    expect(setBeatLocked(locked, p.beats[1].id, true)).toBe(locked);
+
+    const unlocked = setBeatLocked(locked, p.beats[1].id, false);
+    expect(unlocked.beats[1].locked).toBeUndefined();
+    expect(unlocked.beats).toHaveLength(13);
+  });
+
+  it('does not lock an undecided Beat', () => {
+    const p = makeSampleProject();
+    const pending = must(deleteBeat(p, p.beats[1].id)).project;
+    expect(pending.beats[1].kind).toBe('undecided');
+    expect(setBeatLocked(pending, p.beats[1].id, true)).toBe(pending);
+  });
+
+  it('appends a 2-second undecided buffer when locking the final Beat', () => {
+    const p = makeSampleProject();
+    const lastId = p.beats[12].id;
+    const locked = setBeatLocked(p, lastId, true);
+    expect(locked.beats).toHaveLength(14);
+    expect(locked.beats[12]).toMatchObject({
+      id: lastId,
+      startMs: 510306,
+      endMs: 528000,
+      locked: true,
+    });
+    expect(locked.beats[13]).toMatchObject({
+      startMs: 528000,
+      endMs: 530000,
+      kind: 'undecided',
+      label: '',
+      labelLayout: 'auto',
+      enemies: [],
+    });
+    expect(locked.beats[13].color).toBeUndefined();
+    expect(locked.durationMs).toBe(530000);
+    expect(locked.environments[3].endMs).toBe(530000);
+
+    const moved = moveLockedBeat(locked, lastId, 500);
+    expect(moved.beats.find((b) => b.id === lastId)).toMatchObject({
+      startMs: 510806,
+      endMs: 528500,
+      locked: true,
+    });
+    expect(moved.beats[12]).toMatchObject({ startMs: 510306, endMs: 510806, kind: 'undecided' });
+    expect(moved.beats[moved.beats.length - 1]).toMatchObject({
+      startMs: 528500,
+      endMs: 530000,
+      kind: 'undecided',
+    });
+  });
+
+  it('slides a locked Beat into an adjacent undecided buffer only', () => {
+    const p = makeSampleProject();
+    const beat2 = p.beats[1];
+    const rightPending = must(deleteBeat(p, p.beats[2].id)).project;
+    const locked = setBeatLocked(rightPending, beat2.id, true);
+    expect(locked.beats[1]).toMatchObject({ startMs: 42811, endMs: 70210, locked: true });
+
+    expect(moveLockedBeat(locked, beat2.id, -1000)).toBe(locked);
+    const blocked = moveLockedBeat(locked, beat2.id, 100000);
+    const maxDelta = 81854 - 70210 - 1;
+    expect(blocked.beats.find((b) => b.id === beat2.id)).toMatchObject({
+      startMs: 42811 + maxDelta,
+      endMs: 70210 + maxDelta,
+      locked: true,
+    });
+    expect(blocked.beats.find((b) => b.id === p.beats[2].id)).toMatchObject({
+      startMs: 70210 + maxDelta,
+      endMs: 83338,
+      kind: 'undecided',
+    });
+
+    const movedRight = moveLockedBeat(locked, beat2.id, 5000);
+    expect(movedRight.beats).toHaveLength(14);
+    expect(movedRight.beats[1]).toMatchObject({
+      startMs: 42811,
+      endMs: 47811,
+      kind: 'undecided',
+      label: '',
+    });
+    expect(movedRight.beats[2]).toMatchObject({
+      id: beat2.id,
+      startMs: 47811,
+      endMs: 75210,
+      locked: true,
+    });
+    expect(movedRight.beats.find((b) => b.id === p.beats[2].id)).toMatchObject({
+      startMs: 75210,
+      endMs: 83338,
+      kind: 'undecided',
+    });
+    for (let i = 1; i < movedRight.beats.length; i++) {
+      expect(movedRight.beats[i].startMs).toBe(movedRight.beats[i - 1].endMs);
+    }
+  });
+
+  it('slides left and leaves a trailing undecided buffer behind', () => {
+    const p = makeSampleProject();
+    const beat2 = p.beats[1];
+    const leftPending = must(deleteBeat(p, p.beats[0].id)).project;
+    const locked = setBeatLocked(leftPending, beat2.id, true);
+    const moved = moveLockedBeat(locked, beat2.id, -3000);
+    expect(moved.beats[0]).toMatchObject({
+      id: p.beats[0].id,
+      startMs: 0,
+      endMs: 39811,
+      kind: 'undecided',
+    });
+    expect(moved.beats.find((b) => b.id === beat2.id)).toMatchObject({
+      startMs: 39811,
+      endMs: 67210,
+      locked: true,
+    });
+    expect(moved.beats).toHaveLength(14);
+    const lockedIndex = moved.beats.findIndex((b) => b.id === beat2.id);
+    expect(moved.beats[lockedIndex + 1]).toMatchObject({
+      startMs: 67210,
+      endMs: 70210,
+      kind: 'undecided',
+    });
+    expect(moved.beats.find((b) => b.id === p.beats[2].id)).toMatchObject({
+      startMs: 70210,
+      endMs: 83338,
+      kind: 'traversal',
+    });
+  });
+
+  it('moves owned control points with the locked Beat and stops before foreign points', () => {
+    const p = makeSampleProject();
+    const beat2 = p.beats[1];
+    const rightPending = must(deleteBeat(p, p.beats[2].id)).project;
+    const withBoundary = must(addTensionPoint(rightPending, 70210, 5)).project;
+    const withExtra = must(addTensionPoint(withBoundary, 76000, 5)).project;
+    const locked = setBeatLocked(withExtra, beat2.id, true);
+    const boundaryPoint = locked.tension.points.find((point) => point.t === 70210)!;
+    expect(isPointLocked(locked, boundaryPoint)).toBe(true);
+
+    const moved = moveLockedBeat(locked, beat2.id, 5000);
+    expect(moved.tension.points.find((point) => point.id === boundaryPoint.id)?.t).toBe(75210);
+    expect(moved.tension.points.find((point) => point.t === 76000)?.t).toBe(76000);
+
+    const capped = moveLockedBeat(locked, beat2.id, 10000);
+    expect(capped.beats.find((b) => b.id === beat2.id)?.endMs).toBe(76000 - 1);
+  });
+
+  it('blocks field, structural and boundary edits while locked', () => {
+    const p = makeSampleProject();
+    const locked = setBeatLocked(p, p.beats[1].id, true);
+    expect(updateBeat(locked, p.beats[1].id, (b) => { b.label = 'X'; })).toBe(locked);
+    expect(updateBeat(locked, p.beats[1].id, (b) => { b.note = 'X'; })).toBe(locked);
+    expect(addEnemyTag(locked, p.beats[1].id, 'X')).toBe(locked);
+    expect(moveBeatBoundary(locked, 1, 50000)).toBe(locked);
+    expect(moveBeatBoundary(locked, 2, 50000)).toBe(locked);
+    expect(splitBeat(locked, p.beats[1].id, 50000)).toBeNull();
+    expect(mergeBeatLeft(locked, p.beats[1].id)).toBe(locked);
+    expect(mergeBeatLeft(locked, p.beats[2].id)).toBe(locked);
+    expect(mergeBeatRight(locked, p.beats[1].id)).toBe(locked);
+    expect(mergeBeatRight(locked, p.beats[0].id)).toBe(locked);
+    expect(deleteBeat(locked, p.beats[1].id)).toBeNull();
+    expect(moveLockedBeat(locked, p.beats[1].id, -1000)).toBe(locked);
+  });
+
+  it('blocks control point edits through ownership and locked ranges', () => {
+    let p = makeSampleProject();
+    p = must(addTensionPoint(p, 42811, 2)).project;
+    p = must(addTensionPoint(p, 70210, 3)).project;
+    const leftPending = must(deleteBeat(p, p.beats[0].id)).project;
+    const locked = setBeatLocked(leftPending, p.beats[1].id, true);
+    const boundaryPoint = locked.tension.points.find((point) => point.t === 42811)!;
+    const lockedEndPoint = locked.tension.points.find((point) => point.t === 70210)!;
+    const unlockedPoint = locked.tension.points.find((point) => point.t === 4566)!;
+    expect(isPointLocked(locked, boundaryPoint)).toBe(true);
+    expect(isPointLocked(locked, lockedEndPoint)).toBe(true);
+    expect(isPointLocked(locked, unlockedPoint)).toBe(false);
+
+    expect(moveTensionPoint(locked, boundaryPoint.id, 45000, 5)).toBe(locked);
+    expect(moveTensionPoint(locked, boundaryPoint.id, 42811, 5)).toBe(locked);
+    expect(setTensionEvent(locked, boundaryPoint.id, 'X')).toBe(locked);
+    expect(removeTensionPoint(locked, boundaryPoint.id)).toBe(locked);
+    expect(addTensionPoint(locked, 50000, 5)).toBeNull();
+    const boundaryLocked = setBeatLocked(makeSampleProject(), p.beats[1].id, true);
+    expect(addTensionPoint(boundaryLocked, 42811, 5)).toBeNull();
+    expect(addTensionPoint(boundaryLocked, 70210, 5)).toBeNull();
+    const moveGuardBase = setBeatLocked(
+      must(deleteBeat(makeSampleProject(), p.beats[0].id)).project,
+      p.beats[1].id,
+      true,
+    );
+    const guardPoint = moveGuardBase.tension.points.find((point) => point.t === 4566)!;
+    expect(moveTensionPoint(moveGuardBase, guardPoint.id, 50000, 5)).toBe(moveGuardBase);
+
+    const valueOnly = moveTensionPoint(locked, unlockedPoint.id, 4566, 5);
+    expect(valueOnly.tension.points.find((point) => point.id === unlockedPoint.id)?.v).toBe(5);
+    expect(removeTensionPoint(locked, unlockedPoint.id).tension.points).toHaveLength(
+      locked.tension.points.length - 1,
+    );
+    expect(setPointOwner(locked, boundaryPoint.id, p.beats[0].id)).toBe(locked);
+  });
+
+  it('keeps total duration scaling and extension safe around locked Beats', () => {
+    const p = makeSampleProject();
+    const locked = setBeatLocked(p, p.beats[1].id, true);
+    expect(() => setDuration(locked, 600000, 'scale')).toThrow(
+      '存在已锁定的 Beat，无法等比缩放总时长；请先解锁',
+    );
+    const extended = setDuration(locked, 530000, 'extend');
+    expect(extended.beats[1]).toMatchObject({ startMs: 42811, endMs: 70210, locked: true });
+    expect(extended.beats[12].endMs).toBe(530000);
+    expect(extended.environments[3].endMs).toBe(530000);
+
+    const lockedLast = setBeatLocked(p, p.beats[12].id, true);
+    expect(lockedLast.durationMs).toBe(530000);
+    const extendedLast = setDuration(lockedLast, 540000, 'extend');
+    expect(extendedLast.beats[12]).toMatchObject({
+      startMs: 510306,
+      endMs: 528000,
+      locked: true,
+    });
+    expect(extendedLast.beats[13]).toMatchObject({
+      startMs: 528000,
+      endMs: 540000,
+      kind: 'undecided',
+    });
+    expect(extendedLast.environments[3].endMs).toBe(540000);
   });
 });
 

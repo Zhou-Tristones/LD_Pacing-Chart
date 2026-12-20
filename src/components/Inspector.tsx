@@ -30,6 +30,8 @@ import {
   removeEnemyPreset,
   removeEnemyTag,
   removeTensionPoint,
+  setBeatLocked,
+  setPointOwner,
   setTensionEvent,
   setTensionStyle,
   setTensionLabel,
@@ -42,6 +44,12 @@ import {
   updateProject,
   type DurationMode,
 } from '../model';
+import {
+  boundaryBeatsAt,
+  isPointLocked,
+  ownerBeatForPoint,
+  resolvePointOwnerBeatId,
+} from '../ownership';
 import type {
   Beat,
   BeatKind,
@@ -683,8 +691,16 @@ interface BeatSectionProps extends BaseProps {
 
 function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: BeatSectionProps) {
   const total = project.beats.length;
+  const locked = beat.locked === true;
   const effectiveColor = beat.color ?? DEFAULT_BEAT_COLOR[beat.kind];
   const [newEnemy, setNewEnemy] = useState('');
+
+  function handleToggleLock() {
+    if (beat.kind === 'undecided') return;
+    const next = setBeatLocked(project, beat.id, !locked);
+    if (next === project) return;
+    onEdit(() => next);
+  }
 
   function commitStart(raw: string): boolean {
     if (index === 0) return false;
@@ -906,11 +922,44 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
     <section className="insp-card" aria-label="区间属性">
       <div className="insp-card-head">
         <h3>{KIND_LABELS[beat.kind]}</h3>
-        <span className="chip-index">
-          BEAT {index + 1} / {total}
-        </span>
+        <div className="insp-card-head-actions">
+          <button
+            type="button"
+            className={`lock-toggle${locked ? ' is-locked' : ''}`}
+            onClick={handleToggleLock}
+            disabled={beat.kind === 'undecided'}
+            aria-pressed={locked}
+            aria-label={locked ? '解锁区间' : '锁定区间'}
+            title={
+              beat.kind === 'undecided'
+                ? '待定区间不能锁定'
+                : locked
+                  ? '解锁后恢复编辑'
+                  : '锁定后区间内容不可编辑，可拖动画布中的区间整体平移'
+            }
+          >
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <rect x="3" y="7" width="10" height="7" rx="1.5" />
+              <path
+                d={locked ? 'M5 7V5a3 3 0 0 1 6 0v2' : 'M5 7V5a3 3 0 0 1 5.6-1.4'}
+                strokeLinecap="round"
+              />
+            </svg>
+            <span>{locked ? '解锁' : '锁定'}</span>
+          </button>
+          <span className="chip-index">
+            BEAT {index + 1} / {total}
+          </span>
+        </div>
       </div>
 
+      {locked ? (
+        <p className="lock-banner" role="status">
+          已锁定：区间内容不可编辑；拖动画布中的区间主体可整体平移，长度保持不变。锁定末尾区间时会自动在末尾补一个 2 秒待定缓冲区间。
+        </p>
+      ) : null}
+
+      <fieldset className="insp-lockable" disabled={locked}>
       <label className="field">
         <span className="field-label">区间标签</span>
         <DraftInput
@@ -1228,6 +1277,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
       <p className="field-hint">
         拆分会在时间中点新建一个分段，右侧留空；删除会保留时间边界并把该区间清空为待定区间，相邻的待定区间会自动合并。这些操作都可以撤销。
       </p>
+      </fieldset>
     </section>
   );
 }
@@ -1552,6 +1602,30 @@ interface PointSectionProps extends BaseProps {
 
 function PointSection({ project, point, index, total, edit, onEdit, onSelect, notify }: PointSectionProps) {
   const metricLabel = project.tension.label;
+  const pointLocked = isPointLocked(project, point);
+  const pair = boundaryBeatsAt(project, point.t);
+  const ownerId = resolvePointOwnerBeatId(project, point);
+  const ownerBeat = ownerBeatForPoint(project, point);
+  const ownerIndex = ownerBeat ? project.beats.findIndex((beat) => beat.id === ownerBeat.id) : -1;
+  const ownerLabel = ownerBeat
+    ? `BEAT ${ownerIndex + 1} · ${KIND_LABELS[ownerBeat.kind]}${ownerBeat.locked ? '（已锁定）' : ''}`
+    : '—';
+  const pairOptions =
+    pair?.map((beat) => {
+      const pairIndex = project.beats.findIndex((item) => item.id === beat.id);
+      return {
+        id: beat.id,
+        label: `BEAT ${pairIndex + 1} · ${KIND_LABELS[beat.kind]}${beat.locked ? '（已锁定）' : ''}`,
+      };
+    }) ?? [];
+  const ownerChangeDisabled = pair?.some((beat) => beat.locked) ?? false;
+
+  function commitOwner(beatId: string) {
+    if (!beatId || beatId === ownerId) return;
+    const next = setPointOwner(project, point.id, beatId);
+    if (next === project) return;
+    onEdit(() => next);
+  }
 
   function commitTime(raw: string): boolean {
     const ms = parseTime(raw);
@@ -1606,6 +1680,46 @@ function PointSection({ project, point, index, total, edit, onEdit, onSelect, no
         曲线使用单调三次插值（PCHIP）：经过所有控制点，不会在两个点之间凭空过冲。纵轴为 0–10 的“{metricLabel}”，数值越高表示该情绪越强。
       </p>
 
+      {pointLocked ? (
+        <p className="lock-banner" role="status">
+          该控制点归属于已锁定的 Beat，不能修改时间、{metricLabel}、事件，也不能删除。
+        </p>
+      ) : null}
+
+      <fieldset className="insp-lockable" disabled={pointLocked}>
+        <div className="field">
+          <span className="field-label">归属区间</span>
+          {pair ? (
+            <select
+              className="field-input"
+              value={ownerId ?? ''}
+              onChange={(e) => commitOwner(e.target.value)}
+              aria-label="控制点归属区间"
+              disabled={ownerChangeDisabled}
+              title={
+                ownerChangeDisabled
+                  ? '相邻区间中存在已锁定区间，归属不可切换'
+                  : '控制点仅被归属区间锁定；改归属会让它跟随新的区间'
+              }
+            >
+              {pairOptions.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <p className="owner-readonly" data-owner-beat={ownerId ?? ''}>
+              {ownerLabel}
+            </p>
+          )}
+          <p className="field-hint">
+            {pair
+              ? '边界控制点可手动归属左侧或右侧 Beat；默认优先归属已确定的 Beat，其次归属左侧。所在 Beat 锁定后该点会被冻结。'
+              : '只有处于两个 Beat 共享边界上的控制点才能切换归属；其余控制点归属所在时间段的 Beat。'}
+          </p>
+        </div>
+
       <div className="field-grid">
         <label className="field">
           <span className="field-label">时间</span>
@@ -1654,6 +1768,7 @@ function PointSection({ project, point, index, total, edit, onEdit, onSelect, no
       <p className="field-hint">
         事件是可选的文字记录，随项目保存与导出，不参与图表绘制。直接双击曲线区的空白处或曲线上即可添加新控制点；拖动圆点可调整位置；按住 Alt 暂时关闭吸附。
       </p>
+      </fieldset>
     </section>
   );
 }

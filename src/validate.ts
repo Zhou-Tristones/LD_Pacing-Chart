@@ -5,6 +5,7 @@ import {
 } from './enemies';
 import { newId } from './ids';
 import { COLORS, LEGACY_TENSION_STYLE_LIMITS, TENSION_STYLE_LIMITS } from './layout';
+import { normalizePointOwnerForProject } from './ownership';
 import {
   DEFAULT_TENSION_LABEL,
   POINT_EVENT_MAX_LENGTH,
@@ -83,12 +84,14 @@ function tensionStyleValue(
 /**
  * Validate and normalize an imported / autosaved project.
  * Accepts v1 projects (0–100 emotion scale), v2 projects (older curve/point style
- * limits) and v3–v9 projects. Everything is written back as version 10; a legacy
+ * limits) and v3–v11 projects. Everything is written back as version 11; a legacy
  * `display.showAxes` field is ignored because axes are no longer drawn, older files
  * without `enemyPresets` receive the default library, and points without an `event`
  * keep an empty event note. The undecided Beat kind is preserved, without a custom colour.
  * The undecided environment kind is preserved the same way, and an optional
- * environment note is kept as plain text.
+ * environment note is kept as plain text. v11 adds the optional Beat `locked` flag and
+ * boundary control-point `ownerBeatId`; a `locked` undecided Beat is rejected and stale
+ * ownership overrides are dropped after the Beat layout is validated.
  * Throws a user-facing Chinese error message when the data is not a valid project.
  */
 export function parseProject(input: unknown): Project {
@@ -103,9 +106,10 @@ export function parseProject(input: unknown): Project {
     o.version !== 7 &&
     o.version !== 8 &&
     o.version !== 9 &&
-    o.version !== 10
+    o.version !== 10 &&
+    o.version !== 11
   ) {
-    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7、8、9 与 10）`);
+    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7、8、9、10 与 11）`);
   }
   const legacyScale = o.version === 1;
   const legacyStyle = o.version === 1 || o.version === 2;
@@ -186,9 +190,17 @@ export function parseProject(input: unknown): Project {
     while (usedBeatIds.has(id)) id = newId('beat');
     usedBeatIds.add(id);
 
+    let locked = false;
+    if (b.locked !== undefined) {
+      if (typeof b.locked !== 'boolean') fail(`${path}.locked 必须是布尔值`);
+      locked = b.locked;
+    }
+    if (locked && kind === 'undecided') fail(`${path}.locked：待定区间不能锁定`);
+
     const beat: Beat = { id, startMs, endMs, kind, label, labelLayout, enemies };
     if (color && kind !== 'undecided') beat.color = color;
     if (typeof b.note === 'string') beat.note = b.note;
+    if (locked) beat.locked = true;
     return beat;
   });
   beats.sort((a, b) => a.startMs - b.startMs);
@@ -282,11 +294,17 @@ export function parseProject(input: unknown): Project {
           if (cleaned) event = cleaned;
         }
         const id = typeof p.id === 'string' && p.id ? p.id : newId('pt');
+        let ownerBeatId: string | undefined;
+        if (p.ownerBeatId !== undefined) {
+          if (typeof p.ownerBeatId !== 'string') fail(`${path}.ownerBeatId 必须是字符串`);
+          if (p.ownerBeatId) ownerBeatId = p.ownerBeatId;
+        }
         tensionPoints.push({
           id,
           t,
           v: roundTensionValue(legacyScale ? rawV / 10 : rawV),
           ...(event ? { event } : {}),
+          ...(ownerBeatId ? { ownerBeatId } : {}),
         });
       });
     }
@@ -308,8 +326,8 @@ export function parseProject(input: unknown): Project {
       typeof rawDisplay.showMetricScale === 'boolean' ? rawDisplay.showMetricScale : true,
   };
 
-  return {
-    version: 10,
+  const project: Project = {
+    version: 11,
     title,
     durationMs,
     enemyPresets,
@@ -323,6 +341,8 @@ export function parseProject(input: unknown): Project {
     },
     display,
   };
+  normalizePointOwnerForProject(project);
+  return project;
 }
 
 export function tryParseProject(input: unknown): Project | null {
