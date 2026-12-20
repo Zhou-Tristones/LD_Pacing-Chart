@@ -158,9 +158,10 @@ export function splitEnv(
     id: newId('env'),
     startMs: at,
     endMs: target.endMs,
+    kind: target.kind,
     label: target.label,
-    color: target.color,
   };
+  if (target.kind !== 'undecided' && target.color) right.color = target.color;
   target.endMs = at;
   next.environments.splice(idx + 1, 0, right);
   return { project: next, newEnvId: right.id };
@@ -257,12 +258,29 @@ export function deleteBeat(project: Project, beatId: string): BeatDeleteResult |
   return { project: cleared, survivorId: beatId };
 }
 
+/**
+ * When a placeholder environment band is merged with a decided neighbour, the
+ * survivor takes the decided kind (and its colour, if any). Two placeholders stay
+ * placeholders, mirroring Beat merges.
+ */
+function inheritEnvMergeKind(survivor: EnvSegment, absorbed: EnvSegment): void {
+  if (survivor.kind === 'undecided' && absorbed.kind !== 'undecided') {
+    survivor.kind = absorbed.kind;
+    if (absorbed.color) survivor.color = absorbed.color;
+    else delete survivor.color;
+    return;
+  }
+  if (survivor.kind === 'undecided') delete survivor.color;
+}
+
 export function mergeEnvLeft(project: Project, envId: string): Project {
   const idx = project.environments.findIndex((e) => e.id === envId);
   if (idx <= 0) return project;
   const next = cloneProject(project);
   const env = next.environments[idx];
-  next.environments[idx - 1].endMs = env.endMs;
+  const left = next.environments[idx - 1];
+  left.endMs = env.endMs;
+  inheritEnvMergeKind(left, env);
   next.environments.splice(idx, 1);
   return next;
 }
@@ -272,15 +290,51 @@ export function mergeEnvRight(project: Project, envId: string): Project {
   if (idx < 0 || idx >= project.environments.length - 1) return project;
   const next = cloneProject(project);
   const env = next.environments[idx];
-  next.environments[idx + 1].startMs = env.startMs;
+  const right = next.environments[idx + 1];
+  right.startMs = env.startMs;
+  inheritEnvMergeKind(right, env);
   next.environments.splice(idx, 1);
   return next;
 }
 
-export function removeEnv(project: Project, envId: string): Project {
+export interface EnvDeleteResult {
+  project: Project;
+  /** The environment band that should stay selected after the delete/merge. */
+  survivorId: string;
+}
+
+/**
+ * Delete-key semantics for environment bands: keep the time range and turn the
+ * band into a blank undecided placeholder. Adjacent undecided bands merge into the
+ * survivor (left side preferred when both neighbours are placeholders).
+ */
+export function deleteEnv(project: Project, envId: string): EnvDeleteResult | null {
   const idx = project.environments.findIndex((e) => e.id === envId);
-  if (idx < 0 || project.environments.length <= 1) return project;
-  return idx > 0 ? mergeEnvLeft(project, envId) : mergeEnvRight(project, envId);
+  if (idx < 0) return null;
+  const current = project.environments[idx];
+  const left = project.environments[idx - 1];
+  const right = project.environments[idx + 1];
+  const mergeLeft = left?.kind === 'undecided';
+  const mergeRight = right?.kind === 'undecided';
+  const alreadyBlank =
+    current.kind === 'undecided' && current.label === '' && !current.color;
+  if (alreadyBlank && !mergeLeft && !mergeRight) return null;
+
+  const cleared = cloneProject(project);
+  const target = cleared.environments[idx];
+  target.kind = 'undecided';
+  target.label = '';
+  delete target.color;
+
+  if (mergeLeft && left) {
+    let next = mergeEnvLeft(cleared, envId);
+    if (mergeRight && right) next = mergeEnvLeft(next, right.id);
+    return { project: next, survivorId: left.id };
+  }
+  if (mergeRight && right) {
+    return { project: mergeEnvRight(cleared, envId), survivorId: right.id };
+  }
+  return { project: cleared, survivorId: envId };
 }
 
 function normalizeCount(count: number | undefined): number | undefined {
@@ -612,10 +666,10 @@ export function makeSampleProject(): Project {
     enemies: spec.enemies.map((name, j) => ({ id: `enemy-${i + 1}-${j + 1}`, name })),
   }));
   const environments: EnvSegment[] = [
-    { id: 'env-1', startMs: 0, endMs: 49090, label: 'OUTDOOR', color: COLORS.outdoor },
-    { id: 'env-2', startMs: 49090, endMs: 163252, label: 'CAVE', color: COLORS.cave },
-    { id: 'env-3', startMs: 163252, endMs: 358469, label: 'OUTDOOR', color: COLORS.outdoor },
-    { id: 'env-4', startMs: 358469, endMs: 528000, label: 'CAVE', color: COLORS.cave },
+    { id: 'env-1', startMs: 0, endMs: 49090, kind: 'environment', label: 'OUTDOOR', color: COLORS.outdoor },
+    { id: 'env-2', startMs: 49090, endMs: 163252, kind: 'environment', label: 'CAVE', color: COLORS.cave },
+    { id: 'env-3', startMs: 163252, endMs: 358469, kind: 'environment', label: 'OUTDOOR', color: COLORS.outdoor },
+    { id: 'env-4', startMs: 358469, endMs: 528000, kind: 'environment', label: 'CAVE', color: COLORS.cave },
   ];
   const curve: Array<[number, number]> = [
     [0, 0.1],
@@ -644,7 +698,7 @@ export function makeSampleProject(): Project {
     showMetricScale: true,
   };
   return {
-    version: 8,
+    version: 9,
     title: '关卡节奏示例',
     durationMs: 528000,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],
@@ -668,11 +722,11 @@ export function makeBlankProject(): Project {
   const p1 = newId('pt');
   const p2 = newId('pt');
   return {
-    version: 8,
+    version: 9,
     title: '未命名关卡',
     durationMs: 120000,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],
-    environments: [{ id: envId, startMs: 0, endMs: 120000, label: 'OUTDOOR', color: COLORS.outdoor }],
+    environments: [{ id: envId, startMs: 0, endMs: 120000, kind: 'environment', label: 'OUTDOOR', color: COLORS.outdoor }],
     beats: [
       { id: ids[0], startMs: 0, endMs: 30000, kind: 'traversal', label: '', labelLayout: 'auto', enemies: [] },
       { id: ids[1], startMs: 30000, endMs: 60000, kind: 'combat', label: '', labelLayout: 'auto', enemies: [] },

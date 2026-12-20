@@ -43,6 +43,7 @@ import {
   UNDECIDED_HATCH_SPACING,
   UNDECIDED_HATCH_STROKE,
   beatFill,
+  envFill,
   environmentBoundaryTimes,
   envTimeToX,
   minuteGridTimes,
@@ -261,7 +262,8 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
             )
           );
         })}
-        {project.beats.some((beat) => beat.kind === 'undecided') ? (
+        {project.beats.some((beat) => beat.kind === 'undecided') ||
+        project.environments.some((env) => env.kind === 'undecided') ? (
           <pattern
             id={`${idPrefix}-undecided-hatch`}
             width={UNDECIDED_HATCH_SPACING}
@@ -294,17 +296,21 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
           const x = envTimeToX(env.startMs, layout, durationMs);
           const w = envWidths[i];
           const label = env.label;
+          const undecided = env.kind === 'undecided';
+          const baseFill = envFill(env);
+          const fill = undecided ? `url(#${idPrefix}-undecided-hatch)` : baseFill;
           const fontSize = fitFontSize(label, ENV_FONT_SIZE, Math.max(0, w - 16), 8, 500);
           return (
-            <g key={env.id} data-env-id={env.id}>
+            <g key={env.id} data-env-id={env.id} data-env-kind={env.kind}>
               <rect
                 x={x}
                 y={layout.envTop}
                 width={w}
                 height={layout.envHeight}
-                fill={env.color}
+                fill={fill}
                 stroke={COLORS.ink}
                 strokeWidth={ENV_STROKE}
+                strokeDasharray={undecided ? UNDECIDED_BORDER_DASH : undefined}
               />
               {label.trim() && w >= 26 ? (
                 <g clipPath={`url(#${idPrefix}-env-clip-${i})`}>
@@ -315,7 +321,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
                     dominantBaseline="central"
                     fontSize={fontSize}
                     fontWeight={500}
-                    fill={readableColor(env.color)}
+                    fill={readableColor(baseFill)}
                     letterSpacing={0.2}
                   >
                     {label}

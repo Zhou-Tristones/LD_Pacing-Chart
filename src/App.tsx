@@ -18,7 +18,7 @@ import {
   makeBlankProject,
   makeSampleProject,
   deleteBeat,
-  removeEnv,
+  deleteEnv,
   removeTensionPoint,
   splitBeat,
   splitEnv,
@@ -88,7 +88,8 @@ function describeSelection(project: Project, selection: Selection): string {
     const index = project.environments.findIndex((env) => env.id === selection.id);
     if (index < 0) return '';
     const env = project.environments[index];
-    return `环境段 ${index + 1} / ${project.environments.length} · ${env.label || '未命名'} · ${formatTime(env.startMs)} – ${formatTime(env.endMs)}`;
+    const kindLabel = env.kind === 'undecided' ? '待定区间' : '环境段';
+    return `${kindLabel} ${index + 1} / ${project.environments.length} · ${env.label || '未命名'} · ${formatTime(env.startMs)} – ${formatTime(env.endMs)}`;
   }
   const index = project.tension.points.findIndex((point) => point.id === selection.id);
   if (index < 0) return '';
@@ -338,18 +339,10 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       return;
     }
     if (sel.type === 'env') {
-      const index = project.environments.findIndex((env) => env.id === sel.id);
-      if (index < 0) return;
-      if (project.environments.length <= 1) {
-        notify('至少保留一个环境段', 'error');
-        return;
-      }
-      const next = removeEnv(project, sel.id);
-      if (next === project) return;
-      const survivorId =
-        index > 0 ? project.environments[index - 1].id : project.environments[index + 1].id;
-      applyImmediate(() => next);
-      select({ type: 'env', id: survivorId });
+      const result = deleteEnv(project, sel.id);
+      if (!result) return;
+      applyImmediate(() => result.project);
+      select({ type: 'env', id: result.survivorId });
       return;
     }
     const next = removeTensionPoint(project, sel.id);

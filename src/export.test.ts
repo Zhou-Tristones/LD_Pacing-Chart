@@ -82,6 +82,25 @@ describe('standalone SVG export', () => {
     expect(markup.match(/<g[^>]*data-enemy-card="/g)?.length).toBe(6);
   });
 
+  it('renders undecided environments with a hatch pattern and dashed border', () => {
+    const project = makeSampleProject();
+    project.environments[1].kind = 'undecided';
+    project.environments[1].color = '#ff0000';
+    const markup = buildSvgMarkup(project);
+    expect(markup).toContain('<pattern id="export-undecided-hatch"');
+    const env = markup.match(/<g data-env-id="env-2"[^>]*>([\s\S]*?)<\/g>/)?.[0] ?? '';
+    expect(env).toContain('data-env-kind="undecided"');
+    expect(env).toContain('fill="url(#export-undecided-hatch)"');
+    expect(env).toContain('stroke-dasharray="6 4"');
+    expect(env).not.toContain('fill="#ff0000"');
+    expect(env).not.toContain('fill="#123456"');
+
+    const decided = markup.match(/<g data-env-id="env-3"[^>]*>([\s\S]*?)<\/g>/)?.[0] ?? '';
+    expect(decided).toContain('data-env-kind="environment"');
+    expect(decided).not.toContain('url(#export-undecided-hatch)');
+    expect(decided).not.toContain('stroke-dasharray="6 4"');
+  });
+
   it('builds safe base names for downloads', () => {
     const project = makeSampleProject();
     project.title = '关卡/节奏: 示例?';

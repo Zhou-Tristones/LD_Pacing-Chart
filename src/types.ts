@@ -1,4 +1,5 @@
 export type BeatKind = 'traversal' | 'combat' | 'custom' | 'undecided';
+export type EnvKind = 'environment' | 'undecided';
 export type LabelLayout = 'auto' | 'horizontal' | 'vertical';
 
 export interface EnemyTag {
@@ -25,8 +26,10 @@ export interface EnvSegment {
   id: string;
   startMs: number;
   endMs: number;
+  kind: EnvKind;
   label: string;
-  color: string;
+  /** Optional fill override. Omitted by undecided placeholders. */
+  color?: string;
 }
 
 export interface TensionPoint {
@@ -53,8 +56,8 @@ export interface DisplayOptions {
 }
 
 export interface Project {
-  /** v8 adds the undecided Beat kind; v1–v7 files are migrated on import. */
-  version: 8;
+  /** v9 adds the undecided environment kind; v1–v8 files are migrated on import. */
+  version: 9;
   title: string;
   durationMs: number;
   /** Labels offered as shortcuts in the “add enemy” area. Existing Beat tags are independent. */

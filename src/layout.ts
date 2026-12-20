@@ -1,6 +1,6 @@
 import { clamp } from './format';
 import { TENSION_MAX, roundTensionValue } from './tension';
-import type { BeatKind, Project } from './types';
+import type { BeatKind, EnvKind, Project } from './types';
 
 export const CHART_WIDTH = 1600;
 export const BASE_CHART_HEIGHT = 840;
@@ -80,7 +80,7 @@ export const LEGACY_TENSION_STYLE_LIMITS = {
 } as const;
 export const BEAT_STROKE = 1.5;
 export const ENV_STROKE = 1.5;
-/** Neutral hatch used to mark a Beat whose type has not been decided yet. */
+/** Neutral hatch used to mark a Beat or environment band whose type has not been decided yet. */
 export const UNDECIDED_HATCH_SPACING = 9;
 export const UNDECIDED_HATCH_STROKE = 1.5;
 export const UNDECIDED_BORDER_DASH = '6 4';
@@ -183,6 +183,11 @@ export function beatFill(beat: { kind: BeatKind; color?: string }): string {
   // so the hatched pattern always marks them as not yet decided.
   if (beat.kind === 'undecided') return COLORS.undecided;
   return beat.color || DEFAULT_BEAT_COLOR[beat.kind];
+}
+
+export function envFill(env: { kind: EnvKind; color?: string }): string {
+  if (env.kind === 'undecided') return COLORS.undecided;
+  return env.color || COLORS.custom;
 }
 
 export function timeToX(ms: number, layout: Layout, durationMs: number): number {

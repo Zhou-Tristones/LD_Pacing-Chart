@@ -4,6 +4,7 @@ import {
   addEnemyTag,
   addTensionPoint,
   deleteBeat,
+  deleteEnv,
   mergeBeatLeft,
   mergeBeatRight,
   mergeEnvLeft,
@@ -15,7 +16,6 @@ import {
   normalizePointTimes,
   removeEnemyPreset,
   removeEnemyTag,
-  removeEnv,
   removeTensionPoint,
   setDuration,
   setTensionEvent,
@@ -41,7 +41,7 @@ function must<T>(value: T | null | undefined): T {
 describe('project factories', () => {
   it('builds the 13-beat reference sample', () => {
     const p = makeSampleProject();
-    expect(p.version).toBe(8);
+    expect(p.version).toBe(9);
     expect(p.durationMs).toBe(528000);
     expect(p.beats).toHaveLength(13);
     expect(p.environments).toHaveLength(4);
@@ -64,7 +64,7 @@ describe('project factories', () => {
 
   it('builds the blank template', () => {
     const p = makeBlankProject();
-    expect(p.version).toBe(8);
+    expect(p.version).toBe(9);
     expect(p.durationMs).toBe(120000);
     expect(p.beats.map((b) => [b.startMs, b.endMs])).toEqual([
       [0, 30000],
@@ -416,7 +416,7 @@ describe('split and merge operations', () => {
     expect(result!.project.durationMs).toBe(withLeft.durationMs);
   });
 
-  it('keeps at least one environment segment; a single beat becomes a placeholder', () => {
+  it('turns a single beat and a single environment into placeholders', () => {
     const single = updateProject(makeSampleProject(), (p) => {
       p.beats = [{ ...p.beats[0], endMs: p.durationMs }];
       p.environments = [{ ...p.environments[0], endMs: p.durationMs }];
@@ -433,7 +433,18 @@ describe('split and merge operations', () => {
       label: '',
       enemies: [],
     });
-    expect(removeEnv(single, single.environments[0].id)).toBe(single);
+    const envResult = deleteEnv(single, single.environments[0].id);
+    expect(envResult).not.toBeNull();
+    expect(envResult!.survivorId).toBe(single.environments[0].id);
+    expect(envResult!.project.environments).toHaveLength(1);
+    expect(envResult!.project.environments[0]).toMatchObject({
+      id: single.environments[0].id,
+      startMs: 0,
+      endMs: single.durationMs,
+      kind: 'undecided',
+      label: '',
+    });
+    expect('color' in envResult!.project.environments[0]).toBe(false);
   });
 
   it('merges environments left and right', () => {
@@ -447,6 +458,178 @@ describe('split and merge operations', () => {
     expect(right.environments[1].label).toBe('OUTDOOR');
     expect(mergeEnvLeft(p, 'env-1')).toBe(p);
     expect(mergeEnvRight(p, 'env-4')).toBe(p);
+  });
+
+  it('splits an undecided environment without copying a color', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      const env = draft.environments[0];
+      env.kind = 'undecided';
+      delete env.color;
+      env.label = '待定环境';
+    });
+    const res = must(splitEnv(p, 'env-1', 20000));
+    expect(res.project.environments[0]).toMatchObject({
+      id: 'env-1',
+      startMs: 0,
+      endMs: 20000,
+      kind: 'undecided',
+      label: '待定环境',
+    });
+    expect(res.project.environments[1]).toMatchObject({
+      id: res.newEnvId,
+      startMs: 20000,
+      endMs: 49090,
+      kind: 'undecided',
+      label: '待定环境',
+    });
+    expect('color' in res.project.environments[0]).toBe(false);
+    expect('color' in res.project.environments[1]).toBe(false);
+  });
+
+  it('deleteEnv clears an environment to a blank undecided placeholder', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.environments[1].label = '洞穴';
+      draft.environments[1].color = '#123456';
+    });
+    const result = deleteEnv(p, 'env-2');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('env-2');
+    const cleared = result!.project;
+    expect(cleared.environments).toHaveLength(4);
+    expect(cleared.environments[1]).toMatchObject({
+      id: 'env-2',
+      startMs: 49090,
+      endMs: 163252,
+      kind: 'undecided',
+      label: '',
+    });
+    expect('color' in cleared.environments[1]).toBe(false);
+    expect(cleared.beats).toEqual(p.beats);
+    expect(cleared.tension).toEqual(p.tension);
+    expect(p.environments[1]).toMatchObject({ kind: 'environment', label: '洞穴', color: '#123456' });
+    expect(deleteEnv(cleared, 'env-2')).toBeNull();
+    expect(deleteEnv(p, 'missing')).toBeNull();
+  });
+
+  it('deleteEnv merges into a left undecided environment and keeps its content', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      const left = draft.environments[0];
+      left.kind = 'undecided';
+      delete left.color;
+      left.label = '左侧待定';
+      draft.environments[1].label = '将被清空';
+    });
+    const result = deleteEnv(p, 'env-2');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('env-1');
+    expect(result!.project.environments).toHaveLength(3);
+    expect(result!.project.environments[0]).toMatchObject({
+      id: 'env-1',
+      startMs: 0,
+      endMs: 163252,
+      kind: 'undecided',
+      label: '左侧待定',
+    });
+    expect('color' in result!.project.environments[0]).toBe(false);
+    expect(result!.project.environments.some((env) => env.id === 'env-2')).toBe(false);
+    expect(result!.project.environments[1]).toMatchObject({ id: 'env-3', startMs: 163252 });
+    expect(result!.project.beats).toEqual(p.beats);
+  });
+
+  it('deleteEnv merges into a right undecided environment when the left is decided', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      const right = draft.environments[3];
+      right.kind = 'undecided';
+      delete right.color;
+      right.label = '右侧待定';
+      draft.environments[2].label = '将被清空';
+    });
+    const result = deleteEnv(p, 'env-3');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('env-4');
+    expect(result!.project.environments).toHaveLength(3);
+    expect(result!.project.environments[2]).toMatchObject({
+      id: 'env-4',
+      startMs: 163252,
+      endMs: 528000,
+      kind: 'undecided',
+      label: '右侧待定',
+    });
+    expect('color' in result!.project.environments[2]).toBe(false);
+    expect(result!.project.environments.some((env) => env.id === 'env-3')).toBe(false);
+  });
+
+  it('merges both undecided environments into one placeholder, preferring the left', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      for (const index of [0, 1, 2]) {
+        draft.environments[index].kind = 'undecided';
+        delete draft.environments[index].color;
+      }
+      draft.environments[0].label = '左待定';
+      draft.environments[1].label = '将删除';
+      draft.environments[2].label = '右待定';
+    });
+    const result = deleteEnv(p, 'env-2');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('env-1');
+    expect(result!.project.environments).toHaveLength(2);
+    expect(result!.project.environments[0]).toMatchObject({
+      id: 'env-1',
+      startMs: 0,
+      endMs: 358469,
+      kind: 'undecided',
+      label: '左待定',
+    });
+    expect('color' in result!.project.environments[0]).toBe(false);
+    expect(result!.project.environments[1]).toMatchObject({ id: 'env-4', startMs: 358469 });
+  });
+
+  it('merging environments preserves a decided neighbour kind and explicit color', () => {
+    const left = updateProject(makeSampleProject(), (draft) => {
+      draft.environments[0].kind = 'undecided';
+      delete draft.environments[0].color;
+      draft.environments[0].label = '左待定';
+      draft.environments[1].color = '#123456';
+    });
+    const intoLeft = mergeEnvLeft(left, 'env-2');
+    expect(intoLeft.environments[0]).toMatchObject({
+      id: 'env-1',
+      endMs: 163252,
+      kind: 'environment',
+      label: '左待定',
+      color: '#123456',
+    });
+    expect(intoLeft.environments.some((env) => env.id === 'env-2')).toBe(false);
+
+    const right = updateProject(makeSampleProject(), (draft) => {
+      draft.environments[2].color = '#654321';
+      draft.environments[3].kind = 'undecided';
+      delete draft.environments[3].color;
+      draft.environments[3].label = '右待定';
+    });
+    const intoRight = mergeEnvRight(right, 'env-3');
+    expect(intoRight.environments[2]).toMatchObject({
+      id: 'env-4',
+      startMs: 163252,
+      kind: 'environment',
+      label: '右待定',
+      color: '#654321',
+    });
+    expect(intoRight.environments.some((env) => env.id === 'env-3')).toBe(false);
+
+    const twoPlaceholders = updateProject(makeSampleProject(), (draft) => {
+      draft.environments[0].kind = 'undecided';
+      delete draft.environments[0].color;
+      draft.environments[1].kind = 'undecided';
+      delete draft.environments[1].color;
+    });
+    const merged = mergeEnvLeft(twoPlaceholders, 'env-2');
+    expect(merged.environments[0]).toMatchObject({
+      id: 'env-1',
+      endMs: 163252,
+      kind: 'undecided',
+    });
+    expect('color' in merged.environments[0]).toBe(false);
   });
 });
 

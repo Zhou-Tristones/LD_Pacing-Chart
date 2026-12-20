@@ -12,6 +12,7 @@ import {
   MIN_BEAT_MS,
   MIN_ENV_MS,
   TENSION_STYLE_LIMITS,
+  envFill,
 } from '../layout';
 import {
   addEnemyPreset,
@@ -25,7 +26,7 @@ import {
   moveEnemyTag,
   moveTensionPoint,
   deleteBeat,
-  removeEnv,
+  deleteEnv,
   removeEnemyPreset,
   removeEnemyTag,
   removeTensionPoint,
@@ -45,6 +46,7 @@ import type {
   Beat,
   BeatKind,
   EditControls,
+  EnvKind,
   EnvSegment,
   LabelLayout,
   Notify,
@@ -446,7 +448,9 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
   }
 
   const activePreset = TENSION_LABEL_PRESETS.find((preset) => preset.label === project.tension.label);
-  const undecidedCount = project.beats.filter((beat) => beat.kind === 'undecided').length;
+  const undecidedCount =
+    project.beats.filter((beat) => beat.kind === 'undecided').length +
+    project.environments.filter((env) => env.kind === 'undecided').length;
 
   return (
     <section className="insp-card" aria-label="项目设置">
@@ -464,7 +468,7 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
         <strong className="pending-beats-count">{undecidedCount} 个</strong>
         <span className="pending-beats-hint">
           {undecidedCount > 0
-            ? '可在元素属性中把待定区间确定为移动、战斗或自定义区间。'
+            ? '可在元素属性中把待定区间确定为移动、战斗、自定义区间或环境段。'
             : '所有区间类型已确定。'}
         </span>
       </p>
@@ -1236,6 +1240,16 @@ interface EnvSectionProps extends BaseProps {
 function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: EnvSectionProps) {
   const total = project.environments.length;
 
+  function setKind(kind: EnvKind) {
+    if (kind === env.kind) return;
+    onEdit((cur) =>
+      updateEnv(cur, env.id, (e) => {
+        e.kind = kind;
+        if (kind === 'undecided') delete e.color;
+      }),
+    );
+  }
+
   function commitStart(raw: string): boolean {
     if (index === 0) return false;
     const ms = parseTime(raw);
@@ -1353,22 +1367,16 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
   }
 
   function handleDelete() {
-    if (total <= 1) {
-      notify('至少保留一个环境段', 'error');
-      return;
-    }
-    const next = removeEnv(project, env.id);
-    if (next === project) return;
-    const survivorId =
-      index > 0 ? project.environments[index - 1].id : project.environments[index + 1].id;
-    onEdit(() => next);
-    onSelect({ type: 'env', id: survivorId });
+    const result = deleteEnv(project, env.id);
+    if (!result) return;
+    onEdit(() => result.project);
+    onSelect({ type: 'env', id: result.survivorId });
   }
 
   return (
     <section className="insp-card" aria-label="环境段属性">
       <div className="insp-card-head">
-        <h3>环境带</h3>
+        <h3>{env.kind === 'undecided' ? '待定区间' : '环境带'}</h3>
         <span className="chip-index">
           ENV {index + 1} / {total}
         </span>
@@ -1431,6 +1439,19 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
       </div>
 
       <label className="field">
+        <span className="field-label">类型</span>
+        <select
+          className="field-input"
+          value={env.kind}
+          onChange={(e) => setKind(e.target.value as EnvKind)}
+          aria-label="环境段类型"
+        >
+          <option value="environment">环境段</option>
+          <option value="undecided">待定区间</option>
+        </select>
+      </label>
+
+      <label className="field">
         <span className="field-label">环境名称</span>
         <DraftInput
           value={env.label}
@@ -1443,15 +1464,21 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
         />
       </label>
 
-      <ColorField
-        label="环境颜色"
-        value={env.color}
-        presets={ENV_PRESETS}
-        onPick={setEnvColor}
-        onLiveBegin={() => edit.begin()}
-        onLiveColor={liveEnvColor}
-        onLiveEnd={() => edit.end()}
-      />
+      {env.kind === 'undecided' ? (
+        <p className="field-hint undecided-hint">
+          待定区间使用斜线占位样式，可先填写时间与环境名称，记下后续构想；确定后请在「类型」中改为环境段。
+        </p>
+      ) : (
+        <ColorField
+          label="环境颜色"
+          value={envFill(env)}
+          presets={ENV_PRESETS}
+          onPick={setEnvColor}
+          onLiveBegin={() => edit.begin()}
+          onLiveColor={liveEnvColor}
+          onLiveEnd={() => edit.end()}
+        />
+      )}
 
       <div className="action-row">
         <button type="button" className="btn btn-small" onClick={handleSplit} title="在中点拆成两个环境段">
@@ -1479,12 +1506,14 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
           type="button"
           className="btn btn-small btn-danger"
           onClick={handleDelete}
-          disabled={total <= 1}
-          title="并入相邻环境段"
+          title="清空内容并设为待定区间；相邻待定区间会自动合并（快捷键 Delete）"
         >
           删除
         </button>
       </div>
+      <p className="field-hint">
+        拆分会在时间中点新建一个环境段；删除会保留时间边界并把该环境段清空为待定区间，相邻的待定区间会自动合并。这些操作都可以撤销。
+      </p>
     </section>
   );
 }

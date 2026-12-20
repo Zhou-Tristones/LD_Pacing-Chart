@@ -17,6 +17,7 @@ import type {
   BeatKind,
   DisplayOptions,
   EnemyTag,
+  EnvKind,
   EnvSegment,
   LabelLayout,
   Project,
@@ -49,6 +50,10 @@ function isBeatKind(value: unknown): value is BeatKind {
   return value === 'traversal' || value === 'combat' || value === 'custom' || value === 'undecided';
 }
 
+function isEnvKind(value: unknown): value is EnvKind {
+  return value === 'environment' || value === 'undecided';
+}
+
 function isLabelLayout(value: unknown): value is LabelLayout {
   return value === 'auto' || value === 'horizontal' || value === 'vertical';
 }
@@ -78,10 +83,11 @@ function tensionStyleValue(
 /**
  * Validate and normalize an imported / autosaved project.
  * Accepts v1 projects (0–100 emotion scale), v2 projects (older curve/point style
- * limits) and v3–v7 projects. Everything is written back as version 8; a legacy
+ * limits) and v3–v8 projects. Everything is written back as version 9; a legacy
  * `display.showAxes` field is ignored because axes are no longer drawn, older files
  * without `enemyPresets` receive the default library, and points without an `event`
  * keep an empty event note. The undecided Beat kind is preserved, without a custom colour.
+ * The undecided environment kind is preserved the same way.
  * Throws a user-facing Chinese error message when the data is not a valid project.
  */
 export function parseProject(input: unknown): Project {
@@ -94,9 +100,10 @@ export function parseProject(input: unknown): Project {
     o.version !== 5 &&
     o.version !== 6 &&
     o.version !== 7 &&
-    o.version !== 8
+    o.version !== 8 &&
+    o.version !== 9
   ) {
-    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7 与 8）`);
+    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7、8 与 9）`);
   }
   const legacyScale = o.version === 1;
   const legacyStyle = o.version === 1 || o.version === 2;
@@ -203,16 +210,23 @@ export function parseProject(input: unknown): Project {
     const startMs = Math.round(numField(e, 'startMs', path));
     const endMs = Math.round(numField(e, 'endMs', path));
     if (endMs <= startMs) fail(`${path} 的 endMs 必须大于 startMs`);
+    let kind: EnvKind = 'environment';
+    if (e.kind !== undefined) {
+      if (!isEnvKind(e.kind)) fail(`${path}.kind 只能是 environment / undecided`);
+      kind = e.kind;
+    }
     const label = typeof e.label === 'string' ? e.label : '';
-    let color: string = COLORS.custom;
-    if (e.color !== undefined) {
+    let color: string | undefined;
+    if (e.color !== undefined && e.color !== null && e.color !== '') {
       if (typeof e.color !== 'string' || !HEX.test(e.color)) fail(`${path}.color 必须是 #RRGGBB`);
       color = e.color;
     }
     let id = typeof e.id === 'string' && e.id ? e.id : newId('env');
     while (usedEnvIds.has(id)) id = newId('env');
     usedEnvIds.add(id);
-    return { id, startMs, endMs, label, color };
+    const env: EnvSegment = { id, startMs, endMs, kind, label };
+    if (kind !== 'undecided') env.color = color || COLORS.custom;
+    return env;
   });
   environments.sort((a, b) => a.startMs - b.startMs);
   if (environments[0].startMs !== 0) fail('第一个环境段必须从 0 开始');
@@ -292,7 +306,7 @@ export function parseProject(input: unknown): Project {
   };
 
   return {
-    version: 8,
+    version: 9,
     title,
     durationMs,
     enemyPresets,

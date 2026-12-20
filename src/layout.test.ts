@@ -5,6 +5,7 @@ import {
   COLORS,
   computeLayout,
   beatFill,
+  envFill,
   ENEMY_CARD_BOTTOM_GAP,
   ENEMY_CARD_PAD_Y,
   ENEMY_CARD_ROW_HEIGHT,
@@ -153,6 +154,10 @@ describe('chart layout', () => {
     expect(beatFill({ kind: 'combat', color: '#123456' })).toBe('#123456');
     expect(beatFill({ kind: 'undecided' }).toLowerCase()).toBe(COLORS.undecided);
     expect(beatFill({ kind: 'undecided', color: '#123456' })).toBe(COLORS.undecided);
+    expect(envFill({ kind: 'environment' }).toLowerCase()).toBe(COLORS.custom);
+    expect(envFill({ kind: 'environment', color: '#123456' })).toBe('#123456');
+    expect(envFill({ kind: 'undecided' }).toLowerCase()).toBe(COLORS.undecided);
+    expect(envFill({ kind: 'undecided', color: '#123456' })).toBe(COLORS.undecided);
   });
 
   it('handles the blank project layout', () => {
