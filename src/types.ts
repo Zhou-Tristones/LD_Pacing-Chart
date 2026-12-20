@@ -1,6 +1,7 @@
 export type BeatKind = 'traversal' | 'combat' | 'custom' | 'undecided';
 export type EnvKind = 'environment' | 'undecided';
 export type LabelLayout = 'auto' | 'horizontal' | 'vertical';
+export type SnapStepMs = 1000 | 5000 | 10000 | 30000 | 60000;
 
 export interface EnemyTag {
   id: string;
@@ -64,10 +65,12 @@ export interface DisplayOptions {
 }
 
 export interface Project {
-  /** v11 adds Beat locking and control-point ownership; v1–v10 files are migrated on import. */
-  version: 11;
+  /** v12 adds the snap step; v1–v11 files are migrated on import. */
+  version: 12;
   title: string;
   durationMs: number;
+  /** Time-grid step used by snapping during drags, in milliseconds. */
+  snapMs: SnapStepMs;
   /** Labels offered as shortcuts in the “add enemy” area. Existing Beat tags are independent. */
   enemyPresets: string[];
   environments: EnvSegment[];

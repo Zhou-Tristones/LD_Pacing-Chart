@@ -11,8 +11,11 @@ import {
   ENV_PRESETS,
   MIN_BEAT_MS,
   MIN_ENV_MS,
+  SNAP_STEPS,
   TENSION_STYLE_LIMITS,
   envFill,
+  isSnapStepMs,
+  snapStepLabel,
 } from '../layout';
 import {
   addEnemyPreset,
@@ -32,6 +35,7 @@ import {
   removeEnemyTag,
   removeTensionPoint,
   setBeatLocked,
+  setSnapMs,
   setPointOwner,
   setTensionEvent,
   setTensionStyle,
@@ -409,6 +413,12 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
     edit.live((cur) => setTensionStyle(cur, key, value));
   }
 
+  function changeSnap(raw: string) {
+    const value = Number(raw);
+    if (!isSnapStepMs(value)) return;
+    onEdit((cur) => setSnapMs(cur, value));
+  }
+
   function commitTensionLabel(raw: string): boolean {
     const label = raw.trim().replace(/\s+/g, ' ');
     if (!label) {
@@ -524,6 +534,25 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
       </div>
       <p className="field-hint">
         时间格式为 <code>m'ss"</code>（例如 <code>8'48"</code>）；只输入数字时按分钟解析（<code>2</code> = <code>2'00"</code>，<code>1.5</code> = <code>1'30"</code>），秒数请用双引号或双撇号（<code>50"</code> / <code>50''</code> = 50 秒）；所有时间按整秒显示。
+      </p>
+
+      <label className="field">
+        <span className="field-label">吸附步长</span>
+        <select
+          className="field-input"
+          value={project.snapMs}
+          onChange={(e) => changeSnap(e.target.value)}
+          aria-label="吸附步长"
+        >
+          {SNAP_STEPS.map((step) => (
+            <option key={step} value={step}>
+              {snapStepLabel(step)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="field-hint">
+        拖动时间、Beat / 环境段边界与锁定 Beat 平移时按此步长吸附（默认 1s）；按住 Alt 会优先磁吸到边界、控制点或环境边界，未命中时仍按此步长。Shift+Alt+拖动按此步长扩展待定 Beat；控制点情绪值始终按 0.1 变化。
       </p>
 
       <div className="field metric-name-field" onKeyDown={handlePresetMenuKeyDown}>

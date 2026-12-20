@@ -9,7 +9,6 @@ import {
   envXToTime,
   findBeatIndexAt,
   findEnvIndexAt,
-  gridStepMs,
   snapToleranceMs,
   tensionToY,
   timeToX,
@@ -19,6 +18,7 @@ import {
 } from '../layout';
 import {
   addTensionPoint,
+  createPendingBeatByDrag,
   moveBeatBoundary,
   moveEnvBoundary,
   moveLockedBeat,
@@ -51,6 +51,14 @@ export interface ChartEditorProps {
 type DragState =
   | { kind: 'beat-boundary'; boundaryIndex: number; base: Project; pointerId: number }
   | { kind: 'env-boundary'; boundaryIndex: number; base: Project; pointerId: number }
+  | {
+      kind: 'pending-create';
+      boundaryIndex: number;
+      base: Project;
+      pointerId: number;
+      anchorMs: number;
+      pendingBeatId: string | null;
+    }
   | {
       kind: 'beat-move';
       beatId: string;
@@ -299,8 +307,22 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     if (beatBoundary !== null) {
       // Grabbing a shared boundary edits the interval to its left; bring that interval's
       // properties forward so the inspector always describes the object being adjusted.
-      onSelect({ type: 'beat', id: project.beats[beatBoundary - 1].id });
-      if (!project.beats[beatBoundary - 1].locked && !project.beats[beatBoundary].locked) {
+      const leftBeat = project.beats[beatBoundary - 1];
+      const rightBeat = project.beats[beatBoundary];
+      onSelect({ type: 'beat', id: leftBeat.id });
+      if (e.shiftKey && leftBeat.kind !== 'undecided' && rightBeat.kind !== 'undecided') {
+        beginDrag(
+          {
+            kind: 'pending-create',
+            boundaryIndex: beatBoundary,
+            base: project,
+            pointerId: e.pointerId,
+            anchorMs: rightBeat.startMs,
+            pendingBeatId: null,
+          },
+          e,
+        );
+      } else if (!leftBeat.locked && !rightBeat.locked) {
         beginDrag({ kind: 'beat-boundary', boundaryIndex: beatBoundary, base: project, pointerId: e.pointerId }, e);
       }
       e.preventDefault();
@@ -401,12 +423,44 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     if (!p) return;
     const { base } = drag;
 
+    if (drag.kind === 'pending-create') {
+      const raw = xToTime(p.x, layout, base.durationMs);
+      let target: number;
+      if (e.altKey) {
+        const direction = raw >= drag.anchorMs ? 1 : -1;
+        const steps = Math.round(Math.abs(raw - drag.anchorMs) / base.snapMs);
+        target = drag.anchorMs + direction * steps * base.snapMs;
+      } else {
+        const snapped = snapTimeMs(raw, base);
+        target =
+          raw >= drag.anchorMs
+            ? Math.max(drag.anchorMs, snapped)
+            : Math.min(drag.anchorMs, snapped);
+      }
+      const preview = createPendingBeatByDrag(base, drag.boundaryIndex, target);
+      drag.pendingBeatId = preview.pendingBeatId;
+      edit.live(preview.project);
+      const pending = preview.pendingBeatId
+        ? preview.project.beats.find((beat) => beat.id === preview.pendingBeatId) ?? null
+        : null;
+      if (!pending) {
+        setTip(null);
+        return;
+      }
+      const edge = pending.startMs === drag.anchorMs ? pending.endMs : pending.startMs;
+      setTip({ x: timeToX(edge, layout, base.durationMs), y: p.y, text: formatTime(edge) });
+      return;
+    }
+
     if (drag.kind === 'beat-move') {
       const baseBeat = base.beats.find((b) => b.id === drag.beatId);
       if (!baseBeat) return;
       const rawStart = baseBeat.startMs + (xToTime(p.x, layout, base.durationMs) - drag.anchorTimeMs);
-      const grid = gridStepMs(base.durationMs);
-      const snappedStart = e.altKey ? Math.round(rawStart) : Math.round(rawStart / grid) * grid;
+      const snappedStart = snapTimeMs(rawStart, base, {
+        magnet: e.altKey,
+        toleranceMs: snapToleranceMs(base, 10),
+        excludeBeatId: baseBeat.id,
+      });
       const preview = moveLockedBeat(base, drag.beatId, snappedStart - baseBeat.startMs);
       const moved = preview.beats.find((b) => b.id === drag.beatId);
       if (!moved) return;
@@ -422,7 +476,8 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     if (drag.kind === 'beat-boundary') {
       const raw = xToTime(p.x, layout, base.durationMs);
       const snap = snapTimeMs(raw, base, {
-        toleranceMs: e.altKey ? 0 : snapToleranceMs(base, 10),
+        magnet: e.altKey,
+        toleranceMs: snapToleranceMs(base, 10),
         excludeBeatBoundaryIndex: drag.boundaryIndex,
       });
       const preview = moveBeatBoundary(base, drag.boundaryIndex, snap, false);
@@ -435,7 +490,8 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     if (drag.kind === 'env-boundary') {
       const raw = envXToTime(p.x, layout, base.durationMs);
       const snap = snapTimeMs(raw, base, {
-        toleranceMs: e.altKey ? 0 : snapToleranceMs(base, 10),
+        magnet: e.altKey,
+        toleranceMs: snapToleranceMs(base, 10),
         excludeEnvBoundaryIndex: drag.boundaryIndex,
       });
       const preview = moveEnvBoundary(base, drag.boundaryIndex, snap);
@@ -449,7 +505,8 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     if (!basePoint) return;
     const raw = xToTime(p.x, layout, base.durationMs);
     const snap = snapTimeMs(raw, base, {
-      toleranceMs: e.altKey ? 0 : snapToleranceMs(base, 8),
+      magnet: e.altKey,
+      toleranceMs: snapToleranceMs(base, 8),
       excludePointId: drag.pointId,
     });
     const v = yToTension(p.y, layout);
@@ -487,6 +544,9 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
         } else if (rightCollapsed && left && !leftCollapsed) {
           onSelect({ type: 'beat', id: left.id });
         }
+      } else if (drag.kind === 'pending-create' && drag.pendingBeatId) {
+        const pending = project.beats.find((beat) => beat.id === drag.pendingBeatId);
+        if (pending) onSelect({ type: 'beat', id: pending.id });
       }
       edit.end();
     }

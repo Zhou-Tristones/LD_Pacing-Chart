@@ -3,6 +3,7 @@ import {
   addEnemyPreset,
   addEnemyTag,
   addTensionPoint,
+  createPendingBeatByDrag,
   deleteBeat,
   deleteEnv,
   mergeBeatLeft,
@@ -21,6 +22,7 @@ import {
   setBeatLocked,
   setDuration,
   setPointOwner,
+  setSnapMs,
   setTensionEvent,
   setTensionLabel,
   setTensionStyle,
@@ -45,7 +47,7 @@ function must<T>(value: T | null | undefined): T {
 describe('project factories', () => {
   it('builds the 13-beat reference sample', () => {
     const p = makeSampleProject();
-    expect(p.version).toBe(11);
+    expect(p.version).toBe(12);
     expect(p.durationMs).toBe(528000);
     expect(p.beats).toHaveLength(13);
     expect(p.environments).toHaveLength(4);
@@ -68,7 +70,7 @@ describe('project factories', () => {
 
   it('builds the blank template', () => {
     const p = makeBlankProject();
-    expect(p.version).toBe(11);
+    expect(p.version).toBe(12);
     expect(p.durationMs).toBe(120000);
     expect(p.beats.map((b) => [b.startMs, b.endMs])).toEqual([
       [0, 30000],
@@ -1213,24 +1215,133 @@ describe('duration changes', () => {
 });
 
 describe('snapping', () => {
-  it('snaps to beat boundaries, environment boundaries and the grid', () => {
+  it('quantizes to the project snap grid by default', () => {
     const p = makeSampleProject();
-    expect(snapTimeMs(42900, p, { toleranceMs: 200 })).toBe(42811);
-    expect(snapTimeMs(42900, p, { toleranceMs: 200, excludeBeatBoundaryIndex: 1 })).toBe(43000);
-    expect(snapTimeMs(42900, p, { toleranceMs: 50 })).toBe(42900);
-    expect(snapTimeMs(49050, p, { toleranceMs: 60 })).toBe(49090);
-    expect(snapTimeMs(58800, p, { toleranceMs: 100 })).toBe(58794);
-    expect(snapTimeMs(58800, p, { toleranceMs: 100, excludePointId: 'pt-4' })).toBe(58800);
+    expect(p.snapMs).toBe(1000);
+    expect(snapTimeMs(42900, p)).toBe(43000);
+    expect(snapTimeMs(44400, p)).toBe(44000);
+    expect(snapTimeMs(44600, p)).toBe(45000);
+    expect(snapTimeMs(-50, p)).toBe(0);
+    expect(snapTimeMs(999999, p)).toBe(528000);
   });
 
-  it('clamps to the timeline and honours zero or negative tolerance', () => {
-    const p = makeSampleProject();
-    expect(snapTimeMs(-50, p, { toleranceMs: 0 })).toBe(0);
-    expect(snapTimeMs(999999, p, { toleranceMs: 0 })).toBe(528000);
-    expect(snapTimeMs(42900, p, { toleranceMs: -1 })).toBe(42900);
+  it('changes the grid when the project snap step changes', () => {
+    const p = setSnapMs(makeSampleProject(), 5000);
+    expect(p.snapMs).toBe(5000);
+    expect(p.version).toBe(12);
+    expect(snapTimeMs(7300, p)).toBe(5000);
+    expect(snapTimeMs(7800, p)).toBe(10000);
+    expect(setSnapMs(p, 5000)).toBe(p);
+    expect(setSnapMs(makeSampleProject(), 1500 as never).snapMs).toBe(1000);
     const blank = makeBlankProject();
-    expect(snapTimeMs(61000, blank, { toleranceMs: 200 })).toBe(61000);
-    expect(snapTimeMs(62100, blank, { toleranceMs: 60 })).toBe(62100);
+    expect(blank.snapMs).toBe(1000);
+    expect(snapTimeMs(61000, blank)).toBe(61000);
+    expect(snapTimeMs(61400, blank)).toBe(61000);
+    expect(snapTimeMs(61600, blank)).toBe(62000);
+  });
+
+  it('magnet-snaps to beat boundaries, environment boundaries and control points', () => {
+    const p = makeSampleProject();
+    expect(snapTimeMs(42900, p, { magnet: true, toleranceMs: 200 })).toBe(42811);
+    expect(
+      snapTimeMs(42900, p, { magnet: true, toleranceMs: 200, excludeBeatBoundaryIndex: 1 }),
+    ).toBe(43000);
+    expect(snapTimeMs(42900, p, { magnet: true, toleranceMs: 50 })).toBe(43000);
+    expect(snapTimeMs(49050, p, { magnet: true, toleranceMs: 60 })).toBe(49090);
+    expect(snapTimeMs(58800, p, { magnet: true, toleranceMs: 100 })).toBe(58794);
+    expect(
+      snapTimeMs(58800, p, { magnet: true, toleranceMs: 100, excludePointId: 'pt-4' }),
+    ).toBe(59000);
+    expect(snapTimeMs(4566, p, { magnet: true, toleranceMs: 200 })).toBe(4566);
+    expect(snapTimeMs(4566, p)).toBe(5000);
+    expect(snapTimeMs(42900, p, { magnet: true, toleranceMs: -1 })).toBe(43000);
+  });
+
+  it('ignores a dragged locked Beat when magnet-snapping its translated start', () => {
+    const withBuffer = setBeatLocked(makeSampleProject(), 'beat-13', true);
+    const beat = withBuffer.beats.find((b) => b.id === 'beat-13')!;
+    expect(beat.startMs).toBe(510306);
+    expect(withBuffer.durationMs).toBe(530000);
+    expect(snapTimeMs(beat.startMs + 194, withBuffer, { magnet: true, toleranceMs: 300 })).toBe(
+      beat.startMs,
+    );
+    expect(
+      snapTimeMs(beat.startMs + 194, withBuffer, {
+        magnet: true,
+        toleranceMs: 300,
+        excludeBeatId: beat.id,
+      }),
+    ).toBe(511000);
+  });
+});
+
+describe('pending Beat drag', () => {
+  it('trims a partly covered Beat and removes fully covered Beats on the right', () => {
+    const p = makeSampleProject();
+    const result = createPendingBeatByDrag(p, 2, 85000);
+    expect(result.pendingBeatId).not.toBeNull();
+    expect(result.project.durationMs).toBe(p.durationMs);
+    expect(result.project.beats).toHaveLength(p.beats.length);
+    const pendingIndex = result.project.beats.findIndex((b) => b.id === result.pendingBeatId);
+    expect(result.project.beats[pendingIndex]).toMatchObject({
+      kind: 'undecided',
+      startMs: 70210,
+      endMs: 85000,
+      label: '',
+    });
+    expect(result.project.beats[pendingIndex - 1].id).toBe('beat-2');
+    expect(result.project.beats[pendingIndex + 1]).toMatchObject({ id: 'beat-4', startMs: 85000 });
+    expect(result.project.environments).toEqual(p.environments);
+    expect(result.project.tension.points).toEqual(p.tension.points);
+    // the original project is untouched
+    expect(p.beats[2].kind).toBe('traversal');
+  });
+
+  it('trims a partly covered Beat on the left without touching the anchor', () => {
+    const p = makeSampleProject();
+    const result = createPendingBeatByDrag(p, 2, 60000);
+    expect(result.pendingBeatId).not.toBeNull();
+    expect(result.project.beats).toHaveLength(p.beats.length + 1);
+    expect(result.project.beats[1]).toMatchObject({ id: 'beat-2', endMs: 60000 });
+    expect(result.project.beats[2]).toMatchObject({
+      id: result.pendingBeatId,
+      kind: 'undecided',
+      startMs: 60000,
+      endMs: 70210,
+    });
+    expect(result.project.beats[3].id).toBe('beat-3');
+    expect(result.project.beats[3].startMs).toBe(70210);
+  });
+
+  it('stops at a locked Beat and before any position that would consume it', () => {
+    const withLock = setBeatLocked(makeSampleProject(), 'beat-4', true);
+    const lockedBeat = withLock.beats.find((b) => b.id === 'beat-4')!;
+    const result = createPendingBeatByDrag(withLock, 1, 100000);
+    expect(result.pendingBeatId).not.toBeNull();
+    const pending = result.project.beats.find((b) => b.id === result.pendingBeatId)!;
+    expect(pending.startMs).toBe(42811);
+    expect(pending.endMs).toBe(lockedBeat.startMs);
+    expect(result.project.beats.find((b) => b.id === 'beat-4')).toMatchObject({
+      startMs: lockedBeat.startMs,
+      endMs: lockedBeat.endMs,
+      kind: 'combat',
+    });
+    // Drag left across the locked Beat: the pending Beat stops at its right border.
+    const capped = createPendingBeatByDrag(withLock, 5, 0);
+    expect(capped.pendingBeatId).not.toBeNull();
+    const leftPending = capped.project.beats.find((b) => b.id === capped.pendingBeatId)!;
+    expect(leftPending.startMs).toBe(lockedBeat.endMs);
+    expect(leftPending.endMs).toBe(128432);
+  });
+
+  it('treats pending anchors and zero-length targets as no-ops', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[2].kind = 'undecided';
+      draft.beats[2].color = undefined;
+    });
+    expect(createPendingBeatByDrag(p, 2, 85000).pendingBeatId).toBeNull();
+    expect(createPendingBeatByDrag(p, 3, 76000).pendingBeatId).toBeNull();
+    expect(createPendingBeatByDrag(p, 1, p.beats[1].startMs).pendingBeatId).toBeNull();
   });
 });
 

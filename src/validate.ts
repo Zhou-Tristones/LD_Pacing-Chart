@@ -4,7 +4,13 @@ import {
   findEnemyPresetIndex,
 } from './enemies';
 import { newId } from './ids';
-import { COLORS, LEGACY_TENSION_STYLE_LIMITS, TENSION_STYLE_LIMITS } from './layout';
+import {
+  COLORS,
+  DEFAULT_SNAP_MS,
+  LEGACY_TENSION_STYLE_LIMITS,
+  TENSION_STYLE_LIMITS,
+  isSnapStepMs,
+} from './layout';
 import { normalizePointOwnerForProject } from './ownership';
 import {
   DEFAULT_TENSION_LABEL,
@@ -22,6 +28,7 @@ import type {
   EnvSegment,
   LabelLayout,
   Project,
+  SnapStepMs,
   TensionPoint,
   TensionStyleKey,
 } from './types';
@@ -84,14 +91,15 @@ function tensionStyleValue(
 /**
  * Validate and normalize an imported / autosaved project.
  * Accepts v1 projects (0–100 emotion scale), v2 projects (older curve/point style
- * limits) and v3–v11 projects. Everything is written back as version 11; a legacy
+ * limits) and v3–v12 projects. Everything is written back as version 12; a legacy
  * `display.showAxes` field is ignored because axes are no longer drawn, older files
  * without `enemyPresets` receive the default library, and points without an `event`
  * keep an empty event note. The undecided Beat kind is preserved, without a custom colour.
  * The undecided environment kind is preserved the same way, and an optional
  * environment note is kept as plain text. v11 adds the optional Beat `locked` flag and
  * boundary control-point `ownerBeatId`; a `locked` undecided Beat is rejected and stale
- * ownership overrides are dropped after the Beat layout is validated.
+ * ownership overrides are dropped after the Beat layout is validated. v12 adds the snap
+ * grid step (`snapMs`) and defaults it to 1 second when missing.
  * Throws a user-facing Chinese error message when the data is not a valid project.
  */
 export function parseProject(input: unknown): Project {
@@ -107,15 +115,23 @@ export function parseProject(input: unknown): Project {
     o.version !== 8 &&
     o.version !== 9 &&
     o.version !== 10 &&
-    o.version !== 11
+    o.version !== 11 &&
+    o.version !== 12
   ) {
-    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7、8、9、10 与 11）`);
+    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7、8、9、10、11 与 12）`);
   }
   const legacyScale = o.version === 1;
   const legacyStyle = o.version === 1 || o.version === 2;
   const durationMs = Math.round(numField(o, 'durationMs', '项目'));
   if (durationMs < 1) fail('durationMs 必须大于 0');
   const title = typeof o.title === 'string' ? o.title : '未命名关卡';
+  let snapMs: SnapStepMs = DEFAULT_SNAP_MS;
+  if (o.snapMs !== undefined) {
+    if (!isSnapStepMs(o.snapMs)) {
+      fail('snapMs 必须是 1000、5000、10000、30000 或 60000 毫秒');
+    }
+    snapMs = o.snapMs;
+  }
 
   const enemyPresets: string[] = [];
   if (o.enemyPresets === undefined) {
@@ -327,9 +343,10 @@ export function parseProject(input: unknown): Project {
   };
 
   const project: Project = {
-    version: 11,
+    version: 12,
     title,
     durationMs,
+    snapMs,
     enemyPresets,
     environments,
     beats,

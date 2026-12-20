@@ -26,7 +26,7 @@ describe('project import validation', () => {
       beats: [{ startMs: 0, endMs: 10000 }],
       environments: [{ startMs: 0, endMs: 10000 }],
     });
-    expect(parsed.version).toBe(11);
+    expect(parsed.version).toBe(12);
     expect(parsed.title).toBe('未命名关卡');
     expect(parsed.beats[0]).toMatchObject({
       startMs: 0,
@@ -114,7 +114,7 @@ describe('project import validation', () => {
     legacy.tension.strokeWidth = 16;
     legacy.tension.pointRadius = 20;
     const migrated = parseProject(legacy);
-    expect(migrated.version).toBe(11);
+    expect(migrated.version).toBe(12);
     expect(migrated.tension.strokeWidth).toBe(10);
     expect(migrated.tension.pointRadius).toBe(12);
 
@@ -193,20 +193,20 @@ describe('project import validation', () => {
   });
 
   it('rejects unsupported versions and malformed roots', () => {
-    expectInvalid((d) => { d.version = 12; });
+    expectInvalid((d) => { d.version = 13; });
     expectInvalid((d) => { d.version = '2'; });
     expectInvalid((d) => { d.durationMs = 0; });
     expectInvalid((d) => { d.beats = []; });
     expectInvalid((d) => { d.environments = []; });
   });
 
-  it('drops the legacy showAxes option and writes version 11', () => {
-    for (const version of [3, 4, 5, 6, 7, 8, 9, 10, 11]) {
+  it('drops the legacy showAxes option and writes version 12', () => {
+    for (const version of [3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
       const legacy = clone(makeSampleProject()) as Record<string, any>;
       legacy.version = version;
       legacy.display.showAxes = version === 3 ? false : true;
       const parsed = parseProject(legacy);
-      expect(parsed.version).toBe(11);
+      expect(parsed.version).toBe(12);
       expect('showAxes' in parsed.display).toBe(false);
       expect(parsed.display).toEqual({
         showTitle: false,
@@ -223,7 +223,7 @@ describe('project import validation', () => {
       environments: [{ startMs: 0, endMs: 10000 }],
       display: { showAxes: false },
     });
-    expect(minimal.version).toBe(11);
+    expect(minimal.version).toBe(12);
     expect('showAxes' in minimal.display).toBe(false);
     expect(minimal.display.showMinuteGrid).toBe(true);
     expect(minimal.display.showMetricScale).toBe(true);
@@ -234,12 +234,12 @@ describe('project import validation', () => {
     legacy.version = 4;
     delete legacy.display.showMetricScale;
     const parsed = parseProject(legacy);
-    expect(parsed.version).toBe(11);
+    expect(parsed.version).toBe(12);
     expect(parsed.display.showMetricScale).toBe(true);
 
     legacy.display.showMetricScale = false;
     const parsedOff = parseProject(legacy);
-    expect(parsedOff.version).toBe(11);
+    expect(parsedOff.version).toBe(12);
     expect(parsedOff.display.showMetricScale).toBe(false);
 
     const minimal = parseProject({
@@ -256,7 +256,7 @@ describe('project import validation', () => {
     legacy.version = 5;
     delete legacy.enemyPresets;
     const parsed = parseProject(legacy);
-    expect(parsed.version).toBe(11);
+    expect(parsed.version).toBe(12);
     expect(parsed.enemyPresets).toEqual(['MELEE', 'RANGE', 'MID-BOSS', 'SNIPER', 'BOSS']);
 
     const minimal = parseProject({
@@ -283,19 +283,19 @@ describe('project import validation', () => {
     expectInvalid((d) => { d.enemyPresets = ['一'.repeat(25)]; });
   });
 
-  it('imports trimmed point events, drops empty ones and migrates older files to version 11', () => {
+  it('imports trimmed point events, drops empty ones and migrates older files to version 12', () => {
     const draft = clone(makeSampleProject());
     draft.tension.points[1].event = '  首次   遭遇精英敌人  ';
     draft.tension.points[2].event = '   ';
     const parsed = parseProject(draft);
-    expect(parsed.version).toBe(11);
+    expect(parsed.version).toBe(12);
     expect(parsed.tension.points[1].event).toBe('首次 遭遇精英敌人');
     expect('event' in parsed.tension.points[2]).toBe(false);
 
     const older = clone(makeSampleProject()) as Record<string, any>;
     older.version = 6;
     const migrated = parseProject(older);
-    expect(migrated.version).toBe(11);
+    expect(migrated.version).toBe(12);
     expect(migrated.tension.points.every((p) => !('event' in p))).toBe(true);
   });
 
@@ -321,16 +321,16 @@ describe('project import validation', () => {
     older.version = 7;
     older.beats[0].kind = 'undecided';
     const migrated = parseProject(older);
-    expect(migrated.version).toBe(11);
+    expect(migrated.version).toBe(12);
     expect(migrated.beats[0].kind).toBe('undecided');
   });
 
-  it('defaults older environments to the decided kind and migrates to version 11', () => {
+  it('defaults older environments to the decided kind and migrates to version 12', () => {
     const older = clone(makeSampleProject()) as Record<string, any>;
     older.version = 8;
     delete older.environments[1].kind;
     const parsed = parseProject(older);
-    expect(parsed.version).toBe(11);
+    expect(parsed.version).toBe(12);
     expect(parsed.environments[1].kind).toBe('environment');
     expect(parsed.environments[1].color).toBeTruthy();
   });
@@ -341,7 +341,7 @@ describe('project import validation', () => {
     draft.environments[1].color = '#123456';
     draft.environments[1].label = '';
     const parsed = parseProject(draft);
-    expect(parsed.version).toBe(11);
+    expect(parsed.version).toBe(12);
     expect(parsed.environments[1].kind).toBe('undecided');
     expect(parsed.environments[1].label).toBe('');
     expect('color' in parsed.environments[1]).toBe(false);
@@ -358,12 +358,12 @@ describe('project import validation', () => {
     expectInvalid((d) => { d.environments[0].kind = null; });
   });
 
-  it('keeps an optional environment note and migrates version 9 files to version 11', () => {
+  it('keeps an optional environment note and migrates version 9 files to version 12', () => {
     const draft = clone(makeSampleProject()) as Record<string, any>;
     draft.version = 9;
     draft.environments[1].note = '  洞穴细节  ';
     const parsed = parseProject(draft);
-    expect(parsed.version).toBe(11);
+    expect(parsed.version).toBe(12);
     expect(parsed.environments[1].note).toBe('  洞穴细节  ');
     expect(parsed.environments[0].note).toBeUndefined();
 
@@ -433,7 +433,7 @@ describe('project import validation', () => {
     });
 
     const parsed = parseProject(draft);
-    expect(parsed.version).toBe(11);
+    expect(parsed.version).toBe(12);
     expect(parsed.beats[1].locked).toBe(true);
     expect(parsed.beats[2].locked).toBeUndefined();
     const boundary = parsed.tension.points.find((point) => point.t === draft.beats[1].startMs)!;
@@ -446,6 +446,27 @@ describe('project import validation', () => {
     expectInvalid((d) => { d.beats[1].locked = 'yes'; });
     expectInvalid((d) => { d.beats[1].kind = 'undecided'; d.beats[1].locked = true; });
     expectInvalid((d) => { d.tension.points[0].ownerBeatId = 42; });
+  });
+
+  it('defaults old snap steps to 1 second and validates the allowed snap steps', () => {
+    const legacy = clone(makeSampleProject()) as Record<string, any>;
+    legacy.version = 11;
+    delete legacy.snapMs;
+    const parsed = parseProject(legacy);
+    expect(parsed.version).toBe(12);
+    expect(parsed.snapMs).toBe(1000);
+
+    for (const step of [1000, 5000, 10000, 30000, 60000]) {
+      const custom = clone(makeSampleProject()) as Record<string, any>;
+      custom.snapMs = step;
+      expect(parseProject(custom).snapMs).toBe(step);
+    }
+
+    expectInvalid((d) => { d.snapMs = 0; });
+    expectInvalid((d) => { d.snapMs = 500; });
+    expectInvalid((d) => { d.snapMs = 1500; });
+    expectInvalid((d) => { d.snapMs = '5000'; });
+    expectInvalid((d) => { d.snapMs = null; });
   });
 
   it('tryParseProject returns null for invalid data', () => {

@@ -3,13 +3,14 @@ import { DEFAULT_ENEMY_PRESETS, ENEMY_NAME_MAX_LENGTH, findEnemyPresetIndex } fr
 import { newId } from './ids';
 import {
   COLORS,
+  DEFAULT_SNAP_MS,
   LOCK_TAIL_BUFFER_MS,
   MIN_BEAT_MS,
   MIN_DURATION_MS,
   MIN_ENV_MS,
   MIN_POINT_GAP_MS,
   TENSION_STYLE_LIMITS,
-  gridStepMs,
+  isSnapStepMs,
 } from './layout';
 import {
   boundaryBeatsAt,
@@ -33,6 +34,7 @@ import type {
   EnemyTag,
   EnvSegment,
   Project,
+  SnapStepMs,
   TensionPoint,
   TensionStyleKey,
 } from './types';
@@ -88,6 +90,14 @@ export function setTensionStyle(project: Project, key: TensionStyleKey, value: n
   });
 }
 
+/** Change the time-grid snap step shared by every time drag gesture. */
+export function setSnapMs(project: Project, snapMs: SnapStepMs): Project {
+  if (!isSnapStepMs(snapMs) || project.snapMs === snapMs) return project;
+  return updateProject(project, (draft) => {
+    draft.snapMs = snapMs;
+  });
+}
+
 /** Rename the emotion metric. Curve points and style values stay untouched. */
 export function setTensionLabel(project: Project, rawLabel: string): Project {
   const label = normalizeTensionLabel(rawLabel);
@@ -126,6 +136,86 @@ export function removeCollapsedUndecidedBeats(project: Project): Project {
   if (next.beats.length === 0) return project;
   normalizePointOwnerForProject(next);
   return next;
+}
+
+export interface PendingBeatDragResult {
+  project: Project;
+  pendingBeatId: string | null;
+}
+
+/**
+ * Shift-dragging a decided Beat boundary creates an undecided placeholder that grows from
+ * the boundary. The anchor Beat keeps its content; fully covered Beats disappear, a partly
+ * covered Beat is trimmed, and the total duration / environment bands stay untouched.
+ * A locked Beat on the growing side stops the placeholder at its border.
+ */
+export function createPendingBeatByDrag(
+  project: Project,
+  boundaryIndex: number,
+  targetMs: number,
+): PendingBeatDragResult {
+  const beats = project.beats;
+  if (boundaryIndex <= 0 || boundaryIndex >= beats.length) {
+    return { project, pendingBeatId: null };
+  }
+  const leftAnchorBeat = beats[boundaryIndex - 1];
+  const rightAnchorBeat = beats[boundaryIndex];
+  if (leftAnchorBeat.kind === 'undecided' || rightAnchorBeat.kind === 'undecided') {
+    return { project, pendingBeatId: null };
+  }
+  if (!Number.isFinite(targetMs)) return { project, pendingBeatId: null };
+  const anchorMs = rightAnchorBeat.startMs;
+  const requested = Math.round(targetMs);
+  if (requested === anchorMs) return { project, pendingBeatId: null };
+
+  if (requested > anchorMs) {
+    let maxAllowed = project.durationMs;
+    for (let i = boundaryIndex; i < beats.length; i++) {
+      if (beats[i].locked) {
+        maxAllowed = beats[i].startMs;
+        break;
+      }
+    }
+    const t = clamp(requested, anchorMs, maxAllowed);
+    if (t <= anchorMs) return { project, pendingBeatId: null };
+    const next = cloneProject(project);
+    let removeEnd = boundaryIndex;
+    while (removeEnd < next.beats.length && next.beats[removeEnd].endMs <= t) {
+      removeEnd++;
+    }
+    if (removeEnd < next.beats.length && next.beats[removeEnd].startMs < t) {
+      next.beats[removeEnd].startMs = t;
+    }
+    next.beats.splice(boundaryIndex, removeEnd - boundaryIndex);
+    const pending = blankUndecidedBeat(anchorMs, t);
+    next.beats.splice(boundaryIndex, 0, pending);
+    normalizePointOwnerForProject(next);
+    return { project: next, pendingBeatId: pending.id };
+  }
+
+  let minAllowed = 0;
+  for (let i = boundaryIndex - 1; i >= 0; i--) {
+    if (beats[i].locked) {
+      minAllowed = beats[i].endMs;
+      break;
+    }
+  }
+  const t = clamp(requested, minAllowed, anchorMs);
+  if (t >= anchorMs) return { project, pendingBeatId: null };
+  const next = cloneProject(project);
+  const coveredLast = boundaryIndex - 1;
+  let keptLast = coveredLast;
+  while (keptLast >= 0 && next.beats[keptLast].startMs >= t) {
+    keptLast--;
+  }
+  if (keptLast >= 0 && next.beats[keptLast].endMs > t) {
+    next.beats[keptLast].endMs = t;
+  }
+  next.beats.splice(keptLast + 1, coveredLast - keptLast);
+  const pending = blankUndecidedBeat(t, anchorMs);
+  next.beats.splice(keptLast + 1, 0, pending);
+  normalizePointOwnerForProject(next);
+  return { project: next, pendingBeatId: pending.id };
 }
 
 /**
@@ -800,20 +890,24 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
 }
 
 export interface SnapOptions {
-  toleranceMs: number;
+  magnet?: boolean;
+  toleranceMs?: number;
   excludeBeatBoundaryIndex?: number;
   excludeEnvBoundaryIndex?: number;
   excludePointId?: string;
+  excludeBeatId?: string;
 }
 
 /**
- * Snap a raw time to the nearest timeline boundary, tension point, or grid line.
- * Returns the clamped raw time when nothing is within tolerance (or tolerance <= 0).
+ * Quantize a time to the project's snap grid. With `magnet` enabled (Alt), a nearby timeline
+ * boundary or tension point within the pixel tolerance wins over the grid.
  */
-export function snapTimeMs(rawMs: number, project: Project, opts: SnapOptions): number {
+export function snapTimeMs(rawMs: number, project: Project, opts: SnapOptions = {}): number {
   const d = project.durationMs;
   const clampedRaw = clamp(rawMs, 0, d);
-  if (!(opts.toleranceMs > 0)) return clampedRaw;
+  const step = project.snapMs;
+  const gridTime = clamp(Math.round(clampedRaw / step) * step, 0, d);
+  if (!opts.magnet || !(opts.toleranceMs && opts.toleranceMs > 0)) return gridTime;
   let best: number | null = null;
   let bestDist = Infinity;
   const consider = (time: number) => {
@@ -825,11 +919,17 @@ export function snapTimeMs(rawMs: number, project: Project, opts: SnapOptions): 
       bestDist = dist;
     }
   };
-  for (let i = 1; i < project.beats.length; i++) {
+  const excludedBeat = opts.excludeBeatId
+    ? project.beats.find((beat) => beat.id === opts.excludeBeatId)
+    : null;
+  for (let i = 0; i < project.beats.length; i++) {
     if (opts.excludeBeatBoundaryIndex === i) continue;
-    consider(project.beats[i].startMs);
+    const time = project.beats[i].startMs;
+    if (excludedBeat && (time === excludedBeat.startMs || time === excludedBeat.endMs)) continue;
+    consider(time);
   }
-  for (let i = 1; i < project.environments.length; i++) {
+  if (!(excludedBeat && excludedBeat.endMs === d)) consider(d);
+  for (let i = 0; i < project.environments.length; i++) {
     if (opts.excludeEnvBoundaryIndex === i) continue;
     consider(project.environments[i].startMs);
   }
@@ -837,11 +937,8 @@ export function snapTimeMs(rawMs: number, project: Project, opts: SnapOptions): 
     if (opts.excludePointId === p.id) continue;
     consider(p.t);
   }
-  const grid = gridStepMs(d);
-  const gridTime = Math.round(clampedRaw / grid) * grid;
-  if (gridTime >= 0 && gridTime <= d) consider(gridTime);
   if (best !== null && bestDist <= opts.toleranceMs + 1e-6) return best;
-  return clampedRaw;
+  return gridTime;
 }
 
 const SAMPLE_BOUNDARIES = [
@@ -913,9 +1010,10 @@ export function makeSampleProject(): Project {
     showMetricScale: true,
   };
   return {
-  version: 11,
+    version: 12,
     title: '关卡节奏示例',
     durationMs: 528000,
+    snapMs: DEFAULT_SNAP_MS,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],
     environments,
     beats,
@@ -937,9 +1035,10 @@ export function makeBlankProject(): Project {
   const p1 = newId('pt');
   const p2 = newId('pt');
   return {
-  version: 11,
+    version: 12,
     title: '未命名关卡',
     durationMs: 120000,
+    snapMs: DEFAULT_SNAP_MS,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],
     environments: [{ id: envId, startMs: 0, endMs: 120000, kind: 'environment', label: 'OUTDOOR', color: COLORS.outdoor }],
     beats: [

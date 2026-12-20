@@ -1,6 +1,6 @@
 import { clamp } from './format';
 import { TENSION_MAX, roundTensionValue } from './tension';
-import type { BeatKind, EnvKind, Project } from './types';
+import type { BeatKind, EnvKind, Project, SnapStepMs } from './types';
 
 export const CHART_WIDTH = 1600;
 export const BASE_CHART_HEIGHT = 840;
@@ -243,9 +243,16 @@ export function snapToleranceMs(project: Project, px = 10): number {
   return (px / PLOT_WIDTH) * project.durationMs;
 }
 
-/** Snap grid step: 0.5s for short levels, 1s for longer ones. */
-export function gridStepMs(durationMs: number): number {
-  return durationMs <= 300_000 ? 500 : 1000;
+export const SNAP_STEPS: ReadonlyArray<SnapStepMs> = [1000, 5000, 10000, 30000, 60000];
+export const DEFAULT_SNAP_MS: SnapStepMs = 1000;
+
+export function isSnapStepMs(value: unknown): value is SnapStepMs {
+  return typeof value === 'number' && (SNAP_STEPS as readonly number[]).includes(value);
+}
+
+export function snapStepLabel(step: SnapStepMs): string {
+  if (step % 60000 === 0) return `${step / 60000}m`;
+  return `${step / 1000}s`;
 }
 
 /**

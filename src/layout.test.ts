@@ -3,6 +3,8 @@ import {
   BASE_CHART_HEIGHT,
   CHART_WIDTH,
   COLORS,
+  DEFAULT_SNAP_MS,
+  SNAP_STEPS,
   computeLayout,
   beatFill,
   envFill,
@@ -14,8 +16,9 @@ import {
   environmentBoundaryTimes,
   findBeatIndexAt,
   findEnvIndexAt,
-  gridStepMs,
+  isSnapStepMs,
   minuteGridTimes,
+  snapStepLabel,
   snapToleranceMs,
   tensionToY,
   timeToX,
@@ -107,11 +110,20 @@ describe('chart layout', () => {
     expect(findEnvIndexAt([], 0)).toBe(-1);
   });
 
-  it('derives a readable snap tolerance and grid step', () => {
+  it('exposes the snap steps and derives a readable snap tolerance', () => {
     const project = makeSampleProject();
     expect(snapToleranceMs(project, 10)).toBeCloseTo((10 / 1424) * 528000, 6);
-    expect(gridStepMs(300000)).toBe(500);
-    expect(gridStepMs(300001)).toBe(1000);
+    expect(SNAP_STEPS).toEqual([1000, 5000, 10000, 30000, 60000]);
+    expect(DEFAULT_SNAP_MS).toBe(1000);
+    expect(snapStepLabel(1000)).toBe('1s');
+    expect(snapStepLabel(5000)).toBe('5s');
+    expect(snapStepLabel(10000)).toBe('10s');
+    expect(snapStepLabel(30000)).toBe('30s');
+    expect(snapStepLabel(60000)).toBe('1m');
+    expect(SNAP_STEPS.every(isSnapStepMs)).toBe(true);
+    expect(isSnapStepMs(500)).toBe(false);
+    expect(isSnapStepMs(1500)).toBe(false);
+    expect(isSnapStepMs(60000)).toBe(true);
   });
 
   it('lists whole-minute grid lines strictly inside the level', () => {
