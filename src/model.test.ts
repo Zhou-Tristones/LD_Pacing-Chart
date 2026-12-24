@@ -899,41 +899,113 @@ describe('beat locking', () => {
     expect(setBeatLocked(pending, p.beats[1].id, true)).toBe(pending);
   });
 
-  it('appends a 2-second undecided buffer when locking the final Beat', () => {
+  it('locks the final Beat without appending a buffer or changing geometry', () => {
     const p = makeSampleProject();
     const lastId = p.beats[12].id;
     const locked = setBeatLocked(p, lastId, true);
-    expect(locked.beats).toHaveLength(14);
+    expect(locked.beats).toHaveLength(13);
     expect(locked.beats[12]).toMatchObject({
       id: lastId,
       startMs: 510306,
       endMs: 528000,
       locked: true,
     });
-    expect(locked.beats[13]).toMatchObject({
-      startMs: 528000,
-      endMs: 530000,
-      kind: 'undecided',
-      label: '',
-      labelLayout: 'auto',
-      enemies: [],
-    });
-    expect(locked.beats[13].color).toBeUndefined();
-    expect(locked.durationMs).toBe(530000);
-    expect(locked.environments[3].endMs).toBe(530000);
+    expect(locked.durationMs).toBe(528000);
+    expect(locked.environments).toEqual(p.environments);
+    expect(locked.tension.points).toEqual(p.tension.points);
 
+    const unlocked = setBeatLocked(locked, lastId, false);
+    expect(unlocked.beats).toHaveLength(13);
+    expect(unlocked.beats[12].locked).toBeUndefined();
+    expect(unlocked.durationMs).toBe(528000);
+  });
+
+  it('extends the level and adds a pending Beat in front when dragging a trailing locked Beat right', () => {
+    const p = makeSampleProject();
+    const lastId = p.beats[12].id;
+    const locked = setBeatLocked(p, lastId, true);
     const moved = moveLockedBeat(locked, lastId, 500);
+    expect(moved.beats).toHaveLength(14);
+    expect(moved.beats.slice(0, 12)).toEqual(locked.beats.slice(0, 12));
     expect(moved.beats.find((b) => b.id === lastId)).toMatchObject({
       startMs: 510806,
       endMs: 528500,
       locked: true,
     });
-    expect(moved.beats[12]).toMatchObject({ startMs: 510306, endMs: 510806, kind: 'undecided' });
-    expect(moved.beats[moved.beats.length - 1]).toMatchObject({
-      startMs: 528500,
-      endMs: 530000,
+    expect(moved.beats[12]).toMatchObject({
+      startMs: 510306,
+      endMs: 510806,
+      kind: 'undecided',
+      label: '',
+      labelLayout: 'auto',
+      enemies: [],
+    });
+    expect(moved.beats[12].color).toBeUndefined();
+    expect(moved.beats[13].id).toBe(lastId);
+    expect(moved.durationMs).toBe(528500);
+    expect(moved.environments.slice(0, 3)).toEqual(locked.environments.slice(0, 3));
+    expect(moved.environments[3].endMs).toBe(528500);
+    expect(moved.tension.points.find((point) => point.id === 'pt-17')?.t).toBe(528500);
+
+    // The new pending Beat is reused on the next rightward drag instead of adding another one.
+    const movedAgain = moveLockedBeat(moved, lastId, 1000);
+    expect(movedAgain.beats).toHaveLength(14);
+    expect(movedAgain.beats[12]).toMatchObject({
+      id: moved.beats[12].id,
+      startMs: 510306,
+      endMs: 511806,
       kind: 'undecided',
     });
+    expect(movedAgain.beats[13]).toMatchObject({
+      id: lastId,
+      startMs: 511806,
+      endMs: 529500,
+      locked: true,
+    });
+    expect(movedAgain.durationMs).toBe(529500);
+    expect(movedAgain.environments[3].endMs).toBe(529500);
+    expect(movedAgain.tension.points.find((point) => point.id === 'pt-17')?.t).toBe(529500);
+  });
+
+  it('reuses an existing pending Beat on the left when extending a trailing locked Beat right', () => {
+    const p = makeSampleProject();
+    const lastId = p.beats[12].id;
+    const withLeftPending = must(deleteBeat(p, p.beats[11].id)).project;
+    const locked = setBeatLocked(withLeftPending, lastId, true);
+    expect(locked.beats[11]).toMatchObject({ startMs: 358469, endMs: 510306, kind: 'undecided' });
+    const extended = moveLockedBeat(locked, lastId, 2000);
+    expect(extended.beats).toHaveLength(13);
+    expect(extended.beats[11]).toMatchObject({
+      startMs: 358469,
+      endMs: 512306,
+      kind: 'undecided',
+    });
+    expect(extended.beats[12]).toMatchObject({
+      id: lastId,
+      startMs: 512306,
+      endMs: 530000,
+      locked: true,
+    });
+    expect(extended.durationMs).toBe(530000);
+    expect(extended.environments[3].endMs).toBe(530000);
+    expect(extended.tension.points.find((point) => point.id === 'pt-17')?.t).toBe(530000);
+
+    // Dragging the same trailing locked Beat left still leaves a pending Beat behind.
+    const movedLeft = moveLockedBeat(locked, lastId, -1000);
+    expect(movedLeft.beats).toHaveLength(14);
+    expect(movedLeft.beats[11]).toMatchObject({ startMs: 358469, endMs: 509306, kind: 'undecided' });
+    expect(movedLeft.beats[12]).toMatchObject({
+      id: lastId,
+      startMs: 509306,
+      endMs: 527000,
+      locked: true,
+    });
+    expect(movedLeft.beats[13]).toMatchObject({
+      startMs: 527000,
+      endMs: 528000,
+      kind: 'undecided',
+    });
+    expect(movedLeft.durationMs).toBe(528000);
   });
 
   it('slides a locked Beat into an adjacent undecided buffer only', () => {
@@ -1116,8 +1188,15 @@ describe('beat locking', () => {
     expect(extended.environments[3].endMs).toBe(530000);
 
     const lockedLast = setBeatLocked(p, p.beats[12].id, true);
-    expect(lockedLast.durationMs).toBe(530000);
-    const extendedLast = setDuration(lockedLast, 540000, 'extend');
+    expect(lockedLast.durationMs).toBe(528000);
+    expect(lockedLast.beats).toHaveLength(13);
+    expect(() => setDuration(lockedLast, 540000, 'extend')).toThrow(
+      '最后一个 Beat 已锁定，无法修改总时长；请先解锁',
+    );
+    expect(() => setDuration(lockedLast, 540000, 'scale')).toThrow(
+      '存在已锁定的 Beat，无法等比缩放总时长；请先解锁',
+    );
+    const extendedLast = extendDurationWithPendingBeat(lockedLast, 540000);
     expect(extendedLast.beats[12]).toMatchObject({
       startMs: 510306,
       endMs: 528000,
@@ -1259,21 +1338,24 @@ describe('snapping', () => {
     expect(snapTimeMs(42900, p, { magnet: true, toleranceMs: -1 })).toBe(43000);
   });
 
-  it('ignores a dragged locked Beat when magnet-snapping its translated start', () => {
-    const withBuffer = setBeatLocked(makeSampleProject(), 'beat-13', true);
-    const beat = withBuffer.beats.find((b) => b.id === 'beat-13')!;
+  it('snaps a dragged trailing locked Beat and can grow past the old duration', () => {
+    const locked = setBeatLocked(makeSampleProject(), 'beat-13', true);
+    const beat = locked.beats.find((b) => b.id === 'beat-13')!;
     expect(beat.startMs).toBe(510306);
-    expect(withBuffer.durationMs).toBe(530000);
-    expect(snapTimeMs(beat.startMs + 194, withBuffer, { magnet: true, toleranceMs: 300 })).toBe(
+    expect(locked.durationMs).toBe(528000);
+    expect(snapTimeMs(beat.startMs + 194, locked, { magnet: true, toleranceMs: 300 })).toBe(
       beat.startMs,
     );
     expect(
-      snapTimeMs(beat.startMs + 194, withBuffer, {
+      snapTimeMs(beat.startMs + 194, locked, {
         magnet: true,
         toleranceMs: 300,
         excludeBeatId: beat.id,
       }),
     ).toBe(511000);
+    expect(snapTimeMs(531400, locked, { maxTimeMs: Number.POSITIVE_INFINITY })).toBe(531000);
+    expect(snapTimeMs(531600, locked, { maxTimeMs: Number.POSITIVE_INFINITY })).toBe(532000);
+    expect(snapTimeMs(531400, locked)).toBe(528000);
   });
 });
 

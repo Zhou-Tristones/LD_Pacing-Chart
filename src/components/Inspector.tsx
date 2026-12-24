@@ -1001,7 +1001,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
 
       {locked ? (
         <p className="lock-banner" role="status">
-          已锁定：区间内容不可编辑；拖动画布中的区间主体可整体平移，长度保持不变。锁定末尾区间时会自动在末尾补一个 2 秒待定缓冲区间。
+          已锁定：区间内容不可编辑；拖动画布中的区间主体可整体平移，长度保持不变。拖动末尾锁定区间向右时，总时长自动延长并在其前方补出待定区间。
         </p>
       ) : null}
 

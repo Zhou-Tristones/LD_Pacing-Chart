@@ -4,7 +4,6 @@ import { newId } from './ids';
 import {
   COLORS,
   DEFAULT_SNAP_MS,
-  LOCK_TAIL_BUFFER_MS,
   MIN_BEAT_MS,
   MIN_DURATION_MS,
   MIN_ENV_MS,
@@ -218,10 +217,7 @@ export function createPendingBeatByDrag(
   return { project: next, pendingBeatId: pending.id };
 }
 
-/**
- * Lock or unlock one Beat. Locking the final Beat appends a short undecided buffer Beat
- * (and extends the final environment segment) so the locked Beat can still be translated.
- */
+/** Lock or unlock one Beat without changing geometry, duration or environment segments. */
 export function setBeatLocked(project: Project, beatId: string, locked: boolean): Project {
   const source = project.beats.find((b) => b.id === beatId);
   if (!source || source.kind === 'undecided') return project;
@@ -231,13 +227,6 @@ export function setBeatLocked(project: Project, beatId: string, locked: boolean)
   if (!target) return project;
   if (locked) target.locked = true;
   else delete target.locked;
-  if (locked && next.beats[next.beats.length - 1].id === beatId) {
-    const start = next.durationMs;
-    const end = start + LOCK_TAIL_BUFFER_MS;
-    next.beats.push(blankUndecidedBeat(start, end));
-    next.durationMs = end;
-    next.environments[next.environments.length - 1].endMs = end;
-  }
   normalizePointOwnerForProject(next);
   return next;
 }
@@ -245,7 +234,10 @@ export function setBeatLocked(project: Project, beatId: string, locked: boolean)
 /**
  * Translate a locked Beat as a rigid block. The leading edge may only slide into an
  * adjacent undecided Beat; the trailing edge either consumes part of that buffer or
- * leaves a fresh undecided buffer behind. Owned control points travel with the Beat.
+ * leaves a fresh undecided buffer behind. A trailing locked Beat may also be dragged
+ * right past the old duration: the level and final environment segment grow and the
+ * new space in front of the locked Beat becomes an undecided Beat. Owned control points
+ * travel with the Beat.
  */
 export function moveLockedBeat(project: Project, beatId: string, deltaMs: number): Project {
   const idx = project.beats.findIndex((b) => b.id === beatId);
@@ -258,9 +250,14 @@ export function moveLockedBeat(project: Project, beatId: string, deltaMs: number
   const end = source.endMs;
   const left = project.beats[idx - 1];
   const right = project.beats[idx + 1];
+  const isTrailing = idx === project.beats.length - 1 && end === project.durationMs;
   if (delta > 0) {
-    if (!right || right.kind !== 'undecided') return project;
-    delta = Math.min(delta, right.endMs - right.startMs);
+    if (right) {
+      if (right.kind !== 'undecided') return project;
+      delta = Math.min(delta, right.endMs - right.startMs);
+    } else if (!isTrailing) {
+      return project;
+    }
   } else {
     if (!left || left.kind !== 'undecided') return project;
     delta = Math.max(delta, -(left.endMs - left.startMs));
@@ -288,8 +285,15 @@ export function moveLockedBeat(project: Project, beatId: string, deltaMs: number
   const next = cloneProject(project);
   const target = next.beats[idx];
   if (delta > 0) {
-    // Shrink the trailing undecided Beat from its left edge.
-    next.beats[idx + 1].startMs += delta;
+    if (right) {
+      // Shrink the trailing undecided Beat from its left edge.
+      next.beats[idx + 1].startMs += delta;
+    } else {
+      // Trailing locked Beat: extend the level and final environment segment.
+      const newDuration = end + delta;
+      next.durationMs = newDuration;
+      next.environments[next.environments.length - 1].endMs = newDuration;
+    }
     if (left && left.kind === 'undecided') {
       next.beats[idx - 1].endMs += delta;
     } else {
@@ -919,6 +923,8 @@ export interface SnapOptions {
   excludeEnvBoundaryIndex?: number;
   excludePointId?: string;
   excludeBeatId?: string;
+  /** Upper bound for the grid result; defaults to the project duration. */
+  maxTimeMs?: number;
 }
 
 /**
@@ -937,9 +943,10 @@ export function snapEndExtensionMs(project: Project, rawMs: number): number {
  */
 export function snapTimeMs(rawMs: number, project: Project, opts: SnapOptions = {}): number {
   const d = project.durationMs;
-  const clampedRaw = clamp(rawMs, 0, d);
+  const upper = opts.maxTimeMs ?? d;
+  const clampedRaw = clamp(rawMs, 0, upper);
   const step = project.snapMs;
-  const gridTime = clamp(Math.round(clampedRaw / step) * step, 0, d);
+  const gridTime = clamp(Math.round(clampedRaw / step) * step, 0, upper);
   if (!opts.magnet || !(opts.toleranceMs && opts.toleranceMs > 0)) return gridTime;
   let best: number | null = null;
   let bestDist = Infinity;

@@ -99,8 +99,6 @@ export const MIN_ENV_MS = 250;
 export const MIN_POINT_GAP_MS = 100;
 export const MIN_DURATION_MS = 1000;
 export const MINUTE_MS = 60_000;
-/** Extra trailing undecided Beat added when locking the current last Beat. */
-export const LOCK_TAIL_BUFFER_MS = 2000;
 
 export const FONT_FAMILY =
   "'Barlow Semi Condensed', 'Arial Narrow', 'Microsoft YaHei', 'PingFang SC', Arial, sans-serif";
