@@ -495,16 +495,14 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     if (drag.kind === 'beat-move') {
       const baseBeat = base.beats.find((b) => b.id === drag.beatId);
       if (!baseBeat) return;
-      const isTrailingLocked =
-        baseBeat.locked === true &&
-        base.beats[base.beats.length - 1]?.id === baseBeat.id &&
-        baseBeat.endMs === base.durationMs;
       const rawStart = baseBeat.startMs + (xToTime(p.x, layout, base.durationMs) - drag.anchorTimeMs);
       const snappedStart = snapTimeMs(rawStart, base, {
         magnet: e.altKey,
         toleranceMs: snapToleranceMs(base, 10),
         excludeBeatId: baseBeat.id,
-        ...(isTrailingLocked ? { maxTimeMs: Number.POSITIVE_INFINITY } : {}),
+        // Locked Beats may enter or continue through the trailing extension zone;
+        // moveLockedBeat rejects or caps any movement that cannot be absorbed.
+        maxTimeMs: Number.POSITIVE_INFINITY,
       });
       const preview = moveLockedBeat(base, drag.beatId, snappedStart - baseBeat.startMs);
       const moved = preview.beats.find((b) => b.id === drag.beatId);

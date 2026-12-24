@@ -235,9 +235,10 @@ export function setBeatLocked(project: Project, beatId: string, locked: boolean)
  * Translate a locked Beat as a rigid block. The leading edge may only slide into an
  * adjacent undecided Beat; the trailing edge either consumes part of that buffer or
  * leaves a fresh undecided buffer behind. A trailing locked Beat may also be dragged
- * right past the old duration: the level and final environment segment grow and the
- * new space in front of the locked Beat becomes an undecided Beat. Owned control points
- * travel with the Beat.
+ * right past the old duration, and a locked Beat followed only by a trailing undecided
+ * Beat may keep moving right after consuming that buffer: the level and final
+ * environment segment grow and the new space in front of the locked Beat becomes an
+ * undecided Beat. Owned control points travel with the Beat.
  */
 export function moveLockedBeat(project: Project, beatId: string, deltaMs: number): Project {
   const idx = project.beats.findIndex((b) => b.id === beatId);
@@ -251,10 +252,16 @@ export function moveLockedBeat(project: Project, beatId: string, deltaMs: number
   const left = project.beats[idx - 1];
   const right = project.beats[idx + 1];
   const isTrailing = idx === project.beats.length - 1 && end === project.durationMs;
+  const rightIsTrailingBuffer =
+    right?.kind === 'undecided' &&
+    idx + 1 === project.beats.length - 1 &&
+    right.endMs === project.durationMs;
   if (delta > 0) {
     if (right) {
       if (right.kind !== 'undecided') return project;
-      delta = Math.min(delta, right.endMs - right.startMs);
+      if (!rightIsTrailingBuffer) {
+        delta = Math.min(delta, right.endMs - right.startMs);
+      }
     } else if (!isTrailing) {
       return project;
     }
@@ -286,8 +293,16 @@ export function moveLockedBeat(project: Project, beatId: string, deltaMs: number
   const target = next.beats[idx];
   if (delta > 0) {
     if (right) {
-      // Shrink the trailing undecided Beat from its left edge.
-      next.beats[idx + 1].startMs += delta;
+      // Shrink the trailing undecided Beat from its left edge. Once a trailing
+      // buffer is fully consumed, any extra movement grows the level instead.
+      const buffer = right.endMs - right.startMs;
+      const shrink = Math.min(delta, buffer);
+      next.beats[idx + 1].startMs += shrink;
+      if (delta > buffer) {
+        const newDuration = project.durationMs + (delta - buffer);
+        next.durationMs = newDuration;
+        next.environments[next.environments.length - 1].endMs = newDuration;
+      }
     } else {
       // Trailing locked Beat: extend the level and final environment segment.
       const newDuration = end + delta;

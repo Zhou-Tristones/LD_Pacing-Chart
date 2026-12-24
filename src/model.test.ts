@@ -1008,6 +1008,63 @@ describe('beat locking', () => {
     expect(movedLeft.durationMs).toBe(528000);
   });
 
+  it('extends the level in one move when a locked Beat consumes a trailing pending buffer', () => {
+    let p = makeBlankProject();
+    // Collapse beats 3 and 4 into one trailing pending buffer: [60s, 120s].
+    p = must(deleteBeat(p, p.beats[3].id)).project;
+    p = must(deleteBeat(p, p.beats[2].id)).project;
+    expect(p.beats).toHaveLength(3);
+    expect(p.beats[2]).toMatchObject({ startMs: 60000, endMs: 120000, kind: 'undecided' });
+    // Drop the far endpoint so no foreign control point caps the locked Beat.
+    const endpoint = p.tension.points[p.tension.points.length - 1];
+    p = removeTensionPoint(p, endpoint.id);
+    const locked = setBeatLocked(p, p.beats[1].id, true);
+    const beatId = p.beats[1].id;
+
+    // Exactly consuming the buffer reaches the old end without extending the level.
+    const reachedEnd = moveLockedBeat(locked, beatId, 60000);
+    expect(reachedEnd.durationMs).toBe(120000);
+    expect(reachedEnd.beats).toHaveLength(3);
+    expect(reachedEnd.beats[0]).toMatchObject({ id: p.beats[0].id, startMs: 0, endMs: 30000 });
+    expect(reachedEnd.beats[1]).toMatchObject({
+      startMs: 30000,
+      endMs: 90000,
+      kind: 'undecided',
+    });
+    expect(reachedEnd.beats[2]).toMatchObject({
+      id: beatId,
+      startMs: 90000,
+      endMs: 120000,
+      kind: 'combat',
+      locked: true,
+    });
+
+    // Continuing through the buffer consumes it completely and grows the level by the overflow.
+    const extended = moveLockedBeat(locked, beatId, 70000);
+    expect(extended.durationMs).toBe(130000);
+    expect(extended.beats).toHaveLength(3);
+    expect(extended.beats[0]).toMatchObject({ id: p.beats[0].id, startMs: 0, endMs: 30000 });
+    expect(extended.beats[1]).toMatchObject({
+      startMs: 30000,
+      endMs: 100000,
+      kind: 'undecided',
+      label: '',
+      enemies: [],
+    });
+    expect(extended.beats[2]).toMatchObject({
+      id: beatId,
+      startMs: 100000,
+      endMs: 130000,
+      kind: 'combat',
+      locked: true,
+    });
+    expect(extended.environments).toHaveLength(1);
+    expect(extended.environments[0].endMs).toBe(130000);
+    // The locked boundary point travels with the Beat to the new end.
+    expect(extended.tension.points.find((pt) => pt.t === 130000)).toBeDefined();
+    expect(extended.tension.points.find((pt) => pt.t === 60000)).toBeUndefined();
+  });
+
   it('slides a locked Beat into an adjacent undecided buffer only', () => {
     const p = makeSampleProject();
     const beat2 = p.beats[1];
