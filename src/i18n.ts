@@ -513,6 +513,11 @@ const EN: Record<string, string> = {
   "情绪指标名称不能超过 {max} 个字符": "Metric name cannot exceed {max} characters",
   "当前预设「{gameType}」：0 表示“{low}”，10 表示“{high}”。预设只更改名称，不会改动曲线数据。": "Current preset “{gameType}”: 0 means “{low}”, 10 means “{high}”. Presets only change the name, not the curve data.",
   "BEAT {index} · {kind}{locked}": "BEAT {index} · {kind}{locked}",
+  "锁定吸附": "Lock snapping",
+  "吸附已锁定：拖动时自动吸附到固定步长与邻近目标，无需按住 Alt": "Snapping locked: drags follow the fixed step and snap to nearby targets without holding Alt",
+  "吸附未锁定：自由拖动；按住 Alt 可临时吸附": "Snapping unlocked: drag freely; hold Alt to snap temporarily",
+  "拖动 · Shift+拖动 · 吸附已锁定": "Drag · Shift+drag · Snapping locked",
+  "拖动 · Shift+拖动 · Alt 临时吸附": "Drag · Shift+drag · Alt temporary snap",
 };
 
 export function translate(language: Language, key: string, vars?: TranslationVars): string {

@@ -39,6 +39,7 @@ import {
 } from './model';
 import { isPointLocked } from './ownership';
 import { tryParseProject } from './validate';
+import { loadSnapLocked, persistSnapLocked } from './snapLock';
 import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clampZoom, nextWheelZoom } from './zoom';
 import type {
   EditControls,
@@ -289,6 +290,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
   const [exportOpen, setExportOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(() => initialTheme ?? loadTheme());
   const [language, setLanguage] = useState<Language>(() => loadLanguage());
+  const [snapLocked, setSnapLocked] = useState(() => loadSnapLocked());
   setActiveLanguage(language);
   const t = useCallback<Translate>((key, vars) => translate(language, key, vars), [language]);
 
@@ -312,6 +314,12 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     persistLanguage(next);
     setLanguage(next);
   }, [language]);
+
+  const toggleSnapLocked = useCallback(() => {
+    const next = !snapLocked;
+    persistSnapLocked(next);
+    setSnapLocked(next);
+  }, [snapLocked]);
 
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -782,7 +790,9 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
           </div>
 
           <div className="toolbar-spacer" />
-          <span className="toolbar-hint">{t('拖动 · Shift+拖动 · Alt 磁吸')}</span>
+          <span className="toolbar-hint">
+            {snapLocked ? t('拖动 · Shift+拖动 · 吸附已锁定') : t('拖动 · Shift+拖动 · Alt 临时吸附')}
+          </span>
           <button
             type="button"
             className="btn btn-ghost btn-toolbar language-toggle"
@@ -860,7 +870,13 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
             </div>
           </div>
 
-          <ViewportToolbar project={present} edit={edit} onEdit={applyImmediate} />
+          <ViewportToolbar
+            project={present}
+            edit={edit}
+            onEdit={applyImmediate}
+            snapLocked={snapLocked}
+            onToggleSnapLocked={toggleSnapLocked}
+          />
 
           <div className="canvas-scroll" ref={scrollRef}>
             <div className="canvas-zoom" style={{ width: `${zoom}%` }}>
@@ -874,6 +890,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
                   notify={notify}
                   tone={theme}
                   language={language}
+                  snapLocked={snapLocked}
                 />
               </div>
             </div>

@@ -2546,6 +2546,13 @@ kbd {
 
 .viewport-snap-control {
   position: relative;
+  cursor: default;
+}
+
+.viewport-snap-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
 }
 
 .viewport-snap-select {
@@ -2561,7 +2568,7 @@ kbd {
   border-radius: 6px;
 }
 
-.viewport-snap-control::after {
+.viewport-snap-select-wrap::after {
   position: absolute;
   right: 8px;
   width: 0;
@@ -2571,6 +2578,42 @@ kbd {
   border-top: 4px solid var(--muted);
   border-right: 3.5px solid transparent;
   border-left: 3.5px solid transparent;
+}
+
+.snap-lock-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--muted);
+  cursor: pointer;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  transition:
+    color 0.12s ease,
+    border-color 0.12s ease,
+    background 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.snap-lock-button:hover {
+  color: var(--ink-body);
+  border-color: var(--accent-border-soft);
+}
+
+.snap-lock-button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.snap-lock-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .canvas-scroll {

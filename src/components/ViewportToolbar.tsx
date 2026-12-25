@@ -94,10 +94,18 @@ export interface ViewportToolbarProps {
   project: Project;
   edit: EditControls;
   onEdit: (updater: ProjectUpdater) => void;
+  snapLocked: boolean;
+  onToggleSnapLocked: () => void;
 }
 
 /** UE5-style strip pinned above the viewport for direct canvas display controls. */
-export function ViewportToolbar({ project, edit, onEdit }: ViewportToolbarProps) {
+export function ViewportToolbar({
+  project,
+  edit,
+  onEdit,
+  snapLocked,
+  onToggleSnapLocked,
+}: ViewportToolbarProps) {
   function liveTensionStyle(key: TensionStyleKey, value: number) {
     edit.live((cur) => setTensionStyle(cur, key, value));
   }
@@ -138,8 +146,8 @@ export function ViewportToolbar({ project, edit, onEdit }: ViewportToolbarProps)
           edit={edit}
           onLive={(value) => liveTensionStyle('pointRadius', value)}
         />
-        <label className="viewport-control viewport-snap-control" title={tr('时间与边界吸附步长')}>
-          <span className="viewport-control-label">
+        <div className="viewport-control viewport-snap-control">
+          <span className="viewport-control-label" title={tr('时间与边界吸附步长')}>
             <span className="viewport-control-icon" aria-hidden="true">
               <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M2.5 2.5h11v11h-11zM2.5 8h11M8 2.5v11" />
@@ -148,20 +156,43 @@ export function ViewportToolbar({ project, edit, onEdit }: ViewportToolbarProps)
             </span>
             {tr('吸附步长')}
           </span>
-          <select
-            className="viewport-snap-select"
-            value={project.snapMs}
-            onChange={(e) => changeSnap(e.target.value)}
-            aria-label={tr('吸附步长')}
-            title={tr('时间与边界吸附步长')}
+          <span className="viewport-snap-select-wrap">
+            <select
+              className="viewport-snap-select"
+              value={project.snapMs}
+              onChange={(e) => changeSnap(e.target.value)}
+              aria-label={tr('吸附步长')}
+              title={tr('时间与边界吸附步长')}
+            >
+              {SNAP_STEPS.map((step) => (
+                <option key={step} value={step}>
+                  {snapStepLabel(step)}
+                </option>
+              ))}
+            </select>
+          </span>
+          <button
+            type="button"
+            className="snap-lock-button"
+            aria-pressed={snapLocked}
+            aria-label={tr('锁定吸附')}
+            title={
+              snapLocked
+                ? tr('吸附已锁定：拖动时自动吸附到固定步长与邻近目标，无需按住 Alt')
+                : tr('吸附未锁定：自由拖动；按住 Alt 可临时吸附')
+            }
+            onClick={onToggleSnapLocked}
           >
-            {SNAP_STEPS.map((step) => (
-              <option key={step} value={step}>
-                {snapStepLabel(step)}
-              </option>
-            ))}
-          </select>
-        </label>
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="3.5" y="7" width="9" height="6.5" rx="1.3" />
+              {snapLocked ? (
+                <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+              ) : (
+                <path d="M5.5 7V5.2a2.5 2.5 0 0 1 4.7-1.2" />
+              )}
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
   );
