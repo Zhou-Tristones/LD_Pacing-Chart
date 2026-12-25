@@ -38,7 +38,7 @@ import {
   makeBlankProject,
   makeSampleProject,
 } from './model';
-import { TENSION_STYLE_LIMITS } from './layout';
+import { TENSION_STYLE_LIMITS, magnetToleranceMs } from './layout';
 import { DEFAULT_ENEMY_PRESETS } from './enemies';
 import { isPointLocked } from './ownership';
 
@@ -1427,6 +1427,18 @@ describe('snapping', () => {
     expect(snapTimeMs(4566, p, { magnet: true, toleranceMs: 200 })).toBe(4566);
     expect(snapTimeMs(4566, p)).toBe(5000);
     expect(snapTimeMs(42900, p, { magnet: true, toleranceMs: -1 })).toBe(43000);
+  });
+
+  it('limits magnetic snapping to one snap step so a 1s grid cannot jump several seconds', () => {
+    const p = makeSampleProject();
+    const toleranceMs = magnetToleranceMs(p, 10);
+    expect(p.snapMs).toBe(1000);
+    expect(toleranceMs).toBe(1000);
+    // 5'56" is 2.5s away from the 5'58" environment/Beat boundary: too far for a 1s magnet,
+    // so the grid value wins instead of jumping backwards to 358469.
+    expect(snapTimeMs(356000, p, { magnet: true, toleranceMs })).toBe(356000);
+    // Within one second the existing target still wins over the grid.
+    expect(snapTimeMs(359000, p, { magnet: true, toleranceMs })).toBe(358469);
   });
 
   it('snaps a dragged trailing locked Beat and can grow past the old duration', () => {

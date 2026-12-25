@@ -9,7 +9,7 @@ import {
   envXToTime,
   findBeatIndexAt,
   findEnvIndexAt,
-  snapToleranceMs,
+  magnetToleranceMs,
   tensionToY,
   timeToX,
   xToTime,
@@ -527,7 +527,7 @@ export function ChartEditor({
       const snappedStart = snapping
         ? snapTimeMs(rawStart, base, {
             magnet: true,
-            toleranceMs: snapToleranceMs(base, 10),
+            toleranceMs: magnetToleranceMs(base, 10),
             excludeBeatId: baseBeat.id,
             // Locked Beats may enter or continue through the trailing extension zone;
             // moveLockedBeat rejects or caps any movement that cannot be absorbed.
@@ -553,7 +553,7 @@ export function ChartEditor({
       const snap = snapping
         ? snapTimeMs(raw, base, {
             magnet: true,
-            toleranceMs: snapToleranceMs(base, 10),
+            toleranceMs: magnetToleranceMs(base, 10),
             excludeBeatBoundaryIndex: drag.boundaryIndex,
           })
         : Math.round(clamp(raw, 0, base.durationMs));
@@ -569,7 +569,7 @@ export function ChartEditor({
       const snap = snapping
         ? snapTimeMs(raw, base, {
             magnet: true,
-            toleranceMs: snapToleranceMs(base, 10),
+            toleranceMs: magnetToleranceMs(base, 10),
             excludeEnvBoundaryIndex: drag.boundaryIndex,
           })
         : Math.round(clamp(raw, 0, base.durationMs));
@@ -586,7 +586,7 @@ export function ChartEditor({
     const snap = snapping
       ? snapTimeMs(raw, base, {
           magnet: true,
-          toleranceMs: snapToleranceMs(base, 8),
+          toleranceMs: magnetToleranceMs(base, 8),
           excludePointId: drag.pointId,
         })
       : Math.round(clamp(raw, 0, base.durationMs));

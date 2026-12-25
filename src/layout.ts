@@ -241,6 +241,16 @@ export function snapToleranceMs(project: Project, px = 10): number {
   return (px / PLOT_WIDTH) * project.durationMs;
 }
 
+/**
+ * Effective radius for magnetic snapping to existing targets (Beat/env boundaries, control
+ * points). It must never exceed one project snap step: with a 1s step, a target more than one
+ * second away is out of range, otherwise dragging near an off-grid boundary could jump several
+ * seconds backwards and feel like the drag ignored the chosen step.
+ */
+export function magnetToleranceMs(project: Project, px = 10): number {
+  return Math.min(snapToleranceMs(project, px), project.snapMs);
+}
+
 export const SNAP_STEPS: ReadonlyArray<SnapStepMs> = [1000, 5000, 10000, 30000, 60000];
 export const DEFAULT_SNAP_MS: SnapStepMs = 1000;
 

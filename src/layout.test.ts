@@ -18,6 +18,7 @@ import {
   findEnvIndexAt,
   isSnapStepMs,
   minuteGridTimes,
+  magnetToleranceMs,
   snapStepLabel,
   snapToleranceMs,
   tensionToY,
@@ -113,6 +114,18 @@ describe('chart layout', () => {
   it('exposes the snap steps and derives a readable snap tolerance', () => {
     const project = makeSampleProject();
     expect(snapToleranceMs(project, 10)).toBeCloseTo((10 / 1424) * 528000, 6);
+    // Magnetic snapping may never jump farther than the current snap step.
+    expect(magnetToleranceMs(project, 10)).toBe(1000);
+    const coarse = updateProject(project, (p) => {
+      p.snapMs = 5000;
+    });
+    expect(magnetToleranceMs(coarse, 10)).toBeCloseTo((10 / 1424) * 528000, 6);
+    const longLevel = {
+      ...project,
+      durationMs: 5_280_000,
+      snapMs: 5000 as const,
+    };
+    expect(magnetToleranceMs(longLevel, 10)).toBe(5000);
     expect(SNAP_STEPS).toEqual([1000, 5000, 10000, 30000, 60000]);
     expect(DEFAULT_SNAP_MS).toBe(1000);
     expect(snapStepLabel(1000)).toBe('1s');
