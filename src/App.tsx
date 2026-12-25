@@ -161,8 +161,42 @@ function ThemeIcon({ theme }: { theme: Theme }) {
 /** A compact UE5-style menu: focuses the first item on open and closes after choosing one. */
 function AppMenu({ label, ariaLabel, children }: { label: string; ariaLabel?: string; children: ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    function closeOutside(event: PointerEvent) {
+      const details = ref.current;
+      if (details?.open && !details.contains(event.target as Node)) {
+        details.removeAttribute('open');
+      }
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      const details = ref.current;
+      if (event.key !== 'Escape' || !details?.open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      details.removeAttribute('open');
+      details.querySelector('summary')?.focus();
+    }
+    document.addEventListener('pointerdown', closeOutside, true);
+    document.addEventListener('keydown', closeOnEscape, true);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside, true);
+      document.removeEventListener('keydown', closeOnEscape, true);
+    };
+  }, []);
+
   return (
-    <details className="app-menu" ref={ref}>
+    <details
+      className="app-menu"
+      ref={ref}
+      onToggle={(event) => {
+        const details = event.currentTarget;
+        if (!details.open) return;
+        document.querySelectorAll<HTMLDetailsElement>('details.app-menu[open]').forEach((other) => {
+          if (other !== details) other.removeAttribute('open');
+        });
+      }}
+    >
       <summary>{label}</summary>
       <div
         className="app-menu-popup"
