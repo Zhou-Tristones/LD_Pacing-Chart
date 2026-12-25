@@ -39,7 +39,7 @@ import {
 } from './model';
 import { isPointLocked } from './ownership';
 import { tryParseProject } from './validate';
-import { loadSnapLocked, persistSnapLocked } from './snapLock';
+import { DEFAULT_SNAP_LOCKED } from './snapLock';
 import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clampZoom, nextWheelZoom } from './zoom';
 import type {
   EditControls,
@@ -290,7 +290,8 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
   const [exportOpen, setExportOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(() => initialTheme ?? loadTheme());
   const [language, setLanguage] = useState<Language>(() => loadLanguage());
-  const [snapLocked, setSnapLocked] = useState(() => loadSnapLocked());
+  // Snapping starts locked (1s grid by default) on every fresh page load; unlocking is session-only.
+  const [snapLocked, setSnapLocked] = useState(DEFAULT_SNAP_LOCKED);
   setActiveLanguage(language);
   const t = useCallback<Translate>((key, vars) => translate(language, key, vars), [language]);
 
@@ -316,10 +317,8 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
   }, [language]);
 
   const toggleSnapLocked = useCallback(() => {
-    const next = !snapLocked;
-    persistSnapLocked(next);
-    setSnapLocked(next);
-  }, [snapLocked]);
+    setSnapLocked((locked) => !locked);
+  }, []);
 
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);

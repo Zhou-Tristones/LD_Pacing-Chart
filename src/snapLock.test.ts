@@ -1,26 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SNAP_LOCKED, parseSnapLocked, snapEnabledForDrag } from './snapLock';
+import { DEFAULT_SNAP_LOCKED, snapEnabledForDrag } from './snapLock';
 
-describe('snap lock preference', () => {
-  it('defaults to locked when no preference has been stored', () => {
+describe('snap lock behavior', () => {
+  it('defaults to locked so drags snap without holding Alt', () => {
     expect(DEFAULT_SNAP_LOCKED).toBe(true);
-    expect(parseSnapLocked(null)).toBe(true);
   });
 
-  it('restores explicit locked and unlocked values', () => {
-    expect(parseSnapLocked('1')).toBe(true);
-    expect(parseSnapLocked('0')).toBe(false);
-  });
-
-  it('falls back to locked for unexpected stored values', () => {
-    expect(parseSnapLocked('')).toBe(true);
-    expect(parseSnapLocked('garbage')).toBe(true);
-  });
-
-  it('is active when locked, or temporarily via Alt while unlocked', () => {
+  it('keeps snapping active while locked regardless of Alt', () => {
     expect(snapEnabledForDrag(true, false)).toBe(true);
     expect(snapEnabledForDrag(true, true)).toBe(true);
+  });
+
+  it('lets unlocked drags move freely without Alt', () => {
     expect(snapEnabledForDrag(false, false)).toBe(false);
+  });
+
+  it('re-enables snapping temporarily with Alt while unlocked', () => {
     expect(snapEnabledForDrag(false, true)).toBe(true);
   });
 });
