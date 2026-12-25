@@ -31,6 +31,7 @@ import {
 import { isPointLocked, isTimeInLockedBeat } from '../ownership';
 import type { EditControls, Notify, Project, Selection, TensionPoint } from '../types';
 import { ChartVisuals } from './ChartVisuals';
+import type { ChartTone } from '../chartTone';
 import {
   POINT_HOVER_DELAY_MS,
   estimateTextWidth,
@@ -48,6 +49,8 @@ export interface ChartEditorProps {
   onEdit: (updater: Project | ((current: Project) => Project)) => void;
   onSelect: (selection: Selection) => void;
   notify: Notify;
+  /** Canvas palette, following the editor theme while exports stay light. */
+  tone?: ChartTone;
 }
 
 type DragState =
@@ -201,7 +204,7 @@ function hitEnvBoundaryTimeAt(x: number, y: number, project: Project, layout: La
  * Interactive chart: visuals + transparent hit zones + selection overlays + drag handling.
  * Pointer hit-testing is coordinate based, so hit zones stay generous and the visuals stay clean.
  */
-export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify }: ChartEditorProps) {
+export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify, tone = 'light' }: ChartEditorProps) {
   const layout = useMemo(() => computeLayout(project), [project]);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -731,7 +734,7 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
       }}
       onDoubleClick={handleDoubleClick}
     >
-      <ChartVisuals project={project} layout={layout} idPrefix="chart" />
+      <ChartVisuals project={project} layout={layout} idPrefix="chart" tone={tone} />
 
       {/* Boundary hit zones */}
       <g data-layer="hit-zones">

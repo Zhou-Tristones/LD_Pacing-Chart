@@ -359,11 +359,50 @@ function StyleSlider({ label, value, limits, edit, onLive }: StyleSliderProps) {
   );
 }
 
+function CollapseButton({
+  collapsed,
+  onToggle,
+  label,
+}: {
+  collapsed: boolean;
+  onToggle: () => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      className="insp-collapse-btn"
+      onClick={onToggle}
+      aria-expanded={!collapsed}
+      aria-label={collapsed ? `展开${label}` : `收起${label}`}
+      title={collapsed ? `展开${label}` : `收起${label}`}
+    >
+      <svg
+        viewBox="0 0 16 16"
+        width="13"
+        height="13"
+        fill="none"
+        aria-hidden="true"
+        style={{ transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }}
+      >
+        <path
+          d="m4 6 4 4 4-4"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </button>
+  );
+}
+
 function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSelect'>) {
   const [durationMode, setDurationMode] = useState<DurationMode>('extend');
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const presetMenuRef = useRef<HTMLDivElement>(null);
   const presetToggleRef = useRef<HTMLButtonElement>(null);
+  const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
     if (!presetMenuOpen) return;
@@ -472,9 +511,16 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
     project.environments.filter((env) => env.kind === 'undecided').length;
 
   return (
-    <section className="insp-card" aria-label="项目设置">
+    <section className={`insp-card${collapsed ? ' is-collapsed' : ''}`} aria-label="项目设置">
       <div className="insp-card-head">
         <h3>项目设置</h3>
+        <div className="insp-card-head-actions">
+          <CollapseButton
+            collapsed={collapsed}
+            onToggle={() => setCollapsed((value) => !value)}
+            label="项目设置"
+          />
+        </div>
       </div>
 
       <p
@@ -725,6 +771,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
   const nextBeat = index < total - 1 ? project.beats[index + 1] : null;
   const effectiveColor = beat.color ?? DEFAULT_BEAT_COLOR[beat.kind];
   const [newEnemy, setNewEnemy] = useState('');
+  const [collapsed, setCollapsed] = useState(false);
 
   function handleToggleLock() {
     if (beat.kind === 'undecided') return;
@@ -965,7 +1012,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
   }
 
   return (
-    <section className="insp-card" aria-label="区间属性">
+    <section className={`insp-card${collapsed ? ' is-collapsed' : ''}`} aria-label="区间属性">
       <div className="insp-card-head">
         <h3>{KIND_LABELS[beat.kind]}</h3>
         <div className="insp-card-head-actions">
@@ -996,6 +1043,11 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
           <span className="chip-index">
             BEAT {index + 1} / {total}
           </span>
+          <CollapseButton
+            collapsed={collapsed}
+            onToggle={() => setCollapsed((value) => !value)}
+            label="区间属性"
+          />
         </div>
       </div>
 
@@ -1341,6 +1393,7 @@ interface EnvSectionProps extends BaseProps {
 
 function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: EnvSectionProps) {
   const total = project.environments.length;
+  const [collapsed, setCollapsed] = useState(false);
 
   function setKind(kind: EnvKind) {
     if (kind === env.kind) return;
@@ -1487,12 +1540,19 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
   }
 
   return (
-    <section className="insp-card" aria-label="环境段属性">
+    <section className={`insp-card${collapsed ? ' is-collapsed' : ''}`} aria-label="环境段属性">
       <div className="insp-card-head">
         <h3>{env.kind === 'undecided' ? '待定区间' : '环境带'}</h3>
-        <span className="chip-index">
-          ENV {index + 1} / {total}
-        </span>
+        <div className="insp-card-head-actions">
+          <span className="chip-index">
+            ENV {index + 1} / {total}
+          </span>
+          <CollapseButton
+            collapsed={collapsed}
+            onToggle={() => setCollapsed((value) => !value)}
+            label="环境段属性"
+          />
+        </div>
       </div>
       <p className="field-hint">
         环境带独立于 BEAT 分段：环境边界不必与 BEAT 边界对齐。起止时间与相邻环境段共用边界，蓝色短虚线会标出边界在下方 Beat 区间上的对齐位置；持续时间可直接输入（如 0'49"；纯数字按分钟解析，49'' 表示 49 秒）。
@@ -1655,6 +1715,7 @@ interface PointSectionProps extends BaseProps {
 function PointSection({ project, point, index, total, edit, onEdit, onSelect, notify }: PointSectionProps) {
   const metricLabel = project.tension.label;
   const pointLocked = isPointLocked(project, point);
+  const [collapsed, setCollapsed] = useState(false);
   const pair = boundaryBeatsAt(project, point.t);
   const ownerId = resolvePointOwnerBeatId(project, point);
   const ownerBeat = ownerBeatForPoint(project, point);
@@ -1721,12 +1782,22 @@ function PointSection({ project, point, index, total, edit, onEdit, onSelect, no
   }
 
   return (
-    <section className="insp-card" aria-label={`${metricLabel}控制点属性`}>
+    <section
+      className={`insp-card${collapsed ? ' is-collapsed' : ''}`}
+      aria-label={`${metricLabel}控制点属性`}
+    >
       <div className="insp-card-head">
         <h3>{metricLabel}控制点</h3>
-        <span className="chip-index">
-          点 {index + 1} / {total}
-        </span>
+        <div className="insp-card-head-actions">
+          <span className="chip-index">
+            点 {index + 1} / {total}
+          </span>
+          <CollapseButton
+            collapsed={collapsed}
+            onToggle={() => setCollapsed((value) => !value)}
+            label={`${metricLabel}控制点属性`}
+          />
+        </div>
       </div>
       <p className="field-hint">
         曲线使用单调三次插值（PCHIP）：经过所有控制点，不会在两个点之间凭空过冲。纵轴为 0–10 的“{metricLabel}”，数值越高表示该情绪越强。
@@ -1835,12 +1906,82 @@ export function Inspector({ project, selection, edit, onEdit, onSelect, notify }
       ? project.tension.points.find((p) => p.id === selection.id)
       : undefined;
   const [tab, setTab] = useState<InspectorTab>(selection ? 'element' : 'project');
+  const [search, setSearch] = useState('');
+  const [noMatches, setNoMatches] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   // Selecting an element always brings its own properties forward; with nothing selected the
   // project settings are the useful default. The user can still open the other tab manually.
   useEffect(() => {
     setTab(selection ? 'element' : 'project');
   }, [selection]);
+
+  // Search filters fields inside the active Details tab; empty fields are hidden, whole cards
+  // stay visible while any child matches. Collapsed cards are temporarily expanded during search.
+  useEffect(() => {
+    const root = scrollRef.current;
+    if (!root) return;
+    const query = search.trim().toLowerCase();
+    const cards = Array.from(root.querySelectorAll<HTMLElement>('.insp-card:not(.insp-empty)'));
+    root.querySelectorAll<HTMLElement>('.insp-search-hidden').forEach((el) => {
+      el.classList.remove('insp-search-hidden');
+    });
+    root.querySelectorAll<HTMLElement>('.insp-card.is-search-open').forEach((el) => {
+      el.classList.remove('is-search-open');
+    });
+    if (!query) {
+      setNoMatches(false);
+      root.querySelectorAll<HTMLElement>('.insp-empty').forEach((el) => {
+        el.classList.remove('insp-search-hidden');
+      });
+      return;
+    }
+    let anyVisible = false;
+    for (const card of cards) {
+      if (card.closest('[hidden]')) continue;
+      card.classList.add('is-search-open');
+      const head = card.querySelector<HTMLElement>('.insp-card-head');
+      const headerMatches = (head?.textContent ?? '').toLowerCase().includes(query);
+      const units = Array.from(
+        card.querySelectorAll<HTMLElement>(
+          'label.field, div.field, div.duration-field, p.field-hint, p.lock-banner, div.action-row, p.pending-beats',
+        ),
+      );
+      let anyUnit = false;
+      for (const unit of units) {
+        if (unit.closest('.insp-empty')) continue;
+        const meta = Array.from(
+          unit.querySelectorAll<HTMLElement>('[aria-label],[placeholder],[title]'),
+        )
+          .map(
+            (el) =>
+              `${el.getAttribute('aria-label') ?? ''} ${el.getAttribute('placeholder') ?? ''} ${el.getAttribute('title') ?? ''}`,
+          )
+          .join(' ');
+        const text = `${unit.textContent ?? ''} ${meta}`.toLowerCase();
+        const match = headerMatches || text.includes(query);
+        unit.classList.toggle('insp-search-hidden', !match);
+        if (match) anyUnit = true;
+      }
+      card.querySelectorAll<HTMLElement>('.field-grid').forEach((grid) => {
+        const children = Array.from(grid.querySelectorAll<HTMLElement>(':scope > *'));
+        const anyChildVisible = children.some(
+          (child) =>
+            !child.classList.contains('insp-search-hidden') &&
+            !child.classList.contains('is-search-open') &&
+            !child.closest('.insp-search-hidden'),
+        );
+        grid.classList.toggle('insp-search-hidden', !anyChildVisible && !headerMatches);
+      });
+      const showCard = headerMatches || anyUnit;
+      card.classList.toggle('insp-search-hidden', !showCard);
+      if (showCard) anyVisible = true;
+    }
+    root.querySelectorAll<HTMLElement>('.insp-empty').forEach((el) => {
+      el.classList.add('insp-search-hidden');
+    });
+    setNoMatches(!anyVisible);
+  }, [search, tab, selection, project]);
 
   function handleTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -1865,6 +2006,31 @@ export function Inspector({ project, selection, edit, onEdit, onSelect, notify }
         <div className="inspector-title-row">
           <h2>属性</h2>
           <span className="inspector-sub">实时生效 · Ctrl+Z 撤销</span>
+        </div>
+        <div className="insp-search">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.2" stroke="currentColor" strokeWidth="1.4" />
+            <path d="m10.2 10.2 3 3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            aria-label="搜索属性"
+            placeholder="搜索属性…"
+            spellCheck={false}
+          />
+          {search ? (
+            <button
+              type="button"
+              className="insp-search-clear"
+              onClick={() => setSearch('')}
+              aria-label="清除属性搜索"
+              title="清除搜索"
+            >
+              ×
+            </button>
+          ) : null}
         </div>
         <div className="insp-tabs" role="tablist" aria-label="属性面板标签页">
           <button
@@ -1895,7 +2061,7 @@ export function Inspector({ project, selection, edit, onEdit, onSelect, notify }
           </button>
         </div>
       </div>
-      <div className="inspector-scroll">
+      <div className="inspector-scroll" ref={scrollRef}>
         <div
           id="insp-panel-project"
           role="tabpanel"
@@ -1979,6 +2145,9 @@ export function Inspector({ project, selection, edit, onEdit, onSelect, notify }
             </section>
           ) : null}
         </div>
+        <p className="insp-no-results" role="status" hidden={!noMatches}>
+          没有匹配的属性。
+        </p>
       </div>
     </aside>
   );

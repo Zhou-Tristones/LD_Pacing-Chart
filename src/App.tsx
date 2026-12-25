@@ -6,10 +6,12 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type ReactNode,
 } from 'react';
 import { ChartEditor } from './components/ChartEditor';
 import { ExportDialog } from './components/ExportDialog';
 import { Inspector } from './components/Inspector';
+import { Outliner } from './components/Outliner';
 import { downloadBlob } from './export';
 import { clamp, formatTime, sanitizeFilename } from './format';
 import { formatTensionValue } from './tension';
@@ -121,6 +123,52 @@ function ThemeIcon({ theme }: { theme: Theme }) {
         strokeLinecap="round"
       />
     </svg>
+  );
+}
+
+/** A compact UE5-style menu: focuses the first item on open and closes after choosing one. */
+function AppMenu({ label, children }: { label: string; children: ReactNode }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  return (
+    <details className="app-menu" ref={ref}>
+      <summary>{label}</summary>
+      <div
+        className="app-menu-popup"
+        role="menu"
+        aria-label={`${label}菜单`}
+        onClick={(event) => {
+          const target = event.target as HTMLElement;
+          if (target.closest('button')) ref.current?.removeAttribute('open');
+        }}
+      >
+        {children}
+      </div>
+    </details>
+  );
+}
+
+function MenuItem({
+  label,
+  shortcut,
+  onClick,
+  disabled,
+}: {
+  label: string;
+  shortcut?: string;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className="menu-item"
+      role="menuitem"
+      onClick={onClick}
+      disabled={disabled}
+    >
+      <span>{label}</span>
+      {shortcut ? <kbd>{shortcut}</kbd> : null}
+    </button>
   );
 }
 
@@ -468,120 +516,168 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
 
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
-              <path
-                d="M3 18c3 0 3.5-7 7-7s3.5 4 6-2 2-6 5-6"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
+      <header className="topbar app-topbar">
+        <div className="menu-bar">
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                <path
+                  d="M3 18c3 0 3.5-7 7-7s3.5 4 6-2 2-6 5-6"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                />
+                <circle cx="10" cy="11" r="1.8" fill="currentColor" />
+              </svg>
+            </span>
+            <div className="brand-text">
+              <strong>节奏图编辑器</strong>
+              <span>Pacing Chart Studio</span>
+            </div>
+          </div>
+
+          <nav className="menubar-menus" aria-label="主菜单">
+            <AppMenu label="文件">
+              <MenuItem
+                label="新建空白关卡"
+                onClick={() => replaceProject(makeBlankProject(), '已新建空白关卡')}
               />
-              <circle cx="10" cy="11" r="1.8" fill="currentColor" />
-            </svg>
-          </span>
-          <div className="brand-text">
-            <strong>节奏图编辑器</strong>
-            <span>Pacing Chart Studio</span>
+              <MenuItem
+                label="载入示例关卡"
+                onClick={() => replaceProject(makeSampleProject(), '已载入示例关卡')}
+              />
+              <div className="menu-sep" />
+              <MenuItem label="打开 JSON…" shortcut="Ctrl+O" onClick={() => fileInputRef.current?.click()} />
+              <MenuItem label="保存 JSON" shortcut="Ctrl+S" onClick={saveJson} />
+              <div className="menu-sep" />
+              <MenuItem label="导出图表…" onClick={() => setExportOpen(true)} />
+            </AppMenu>
+            <AppMenu label="编辑">
+              <MenuItem label="撤销上一步" shortcut="Ctrl+Z" onClick={undo} disabled={!canUndo} />
+              <MenuItem label="重做下一步" shortcut="Ctrl+Y" onClick={redo} disabled={!canRedo} />
+              <div className="menu-sep" />
+              <MenuItem label="删除所选" shortcut="Del" onClick={deleteSelected} disabled={!selection} />
+              <MenuItem label="在中点拆分" shortcut="S" onClick={splitSelected} disabled={!selection} />
+            </AppMenu>
+            <AppMenu label="视图">
+              <MenuItem
+                label="放大画布"
+                onClick={() => setZoom((value) => clamp(value + ZOOM_STEP, ZOOM_MIN, ZOOM_MAX))}
+                disabled={zoom >= ZOOM_MAX}
+              />
+              <MenuItem
+                label="缩小画布"
+                onClick={() => setZoom((value) => clamp(value - ZOOM_STEP, ZOOM_MIN, ZOOM_MAX))}
+                disabled={zoom <= ZOOM_MIN}
+              />
+              <MenuItem label="重置为 100%" onClick={() => setZoom(100)} />
+              <div className="menu-sep" />
+              <MenuItem
+                label={theme === 'light' ? '切换深色主题' : '切换浅色主题'}
+                onClick={toggleTheme}
+              />
+            </AppMenu>
+          </nav>
+
+          <div className="doc-summary">
+            <span className="doc-title" title={present.title || '未命名关卡'}>
+              {present.title || '未命名关卡'}
+            </span>
+            <span className={`save-state save-${saveState}`} title="编辑内容自动保存在当前浏览器中">
+              <i aria-hidden="true" />
+              {saveLabel}
+            </span>
           </div>
         </div>
 
-        <div className="doc-summary">
-          <span className="doc-title" title={present.title || '未命名关卡'}>
-            {present.title || '未命名关卡'}
-          </span>
-          <span className={`save-state save-${saveState}`} title="编辑内容自动保存在当前浏览器中">
-            <i aria-hidden="true" />
-            {saveLabel}
-          </span>
-        </div>
+        <div className="toolbar topbar-actions" role="toolbar" aria-label="主工具栏">
+          <div className="toolbar-group">
+            <button
+              type="button"
+              className="btn btn-icon btn-toolbar"
+              onClick={undo}
+              disabled={!canUndo}
+              aria-label="撤销"
+              title="撤销 (Ctrl+Z)"
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+                <path
+                  d="M9 14 4.5 9.5 9 5M4.5 9.5h9.2a5.3 5.3 0 0 1 0 10.6H10"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="btn btn-icon btn-toolbar"
+              onClick={redo}
+              disabled={!canRedo}
+              aria-label="重做"
+              title="重做 (Ctrl+Shift+Z / Ctrl+Y)"
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+                <path
+                  d="m15 14 4.5-4.5L15 5m4.5 4.5h-9.2a5.3 5.3 0 0 0 0 10.6H14"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
 
-        <div className="topbar-actions">
-          <button
-            type="button"
-            className="btn btn-icon"
-            onClick={undo}
-            disabled={!canUndo}
-            aria-label="撤销"
-            title="撤销 (Ctrl+Z)"
-          >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
-              <path
-                d="M9 14 4.5 9.5 9 5M4.5 9.5h9.2a5.3 5.3 0 0 1 0 10.6H10"
-                stroke="currentColor"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="btn btn-icon"
-            onClick={redo}
-            disabled={!canRedo}
-            aria-label="重做"
-            title="重做 (Ctrl+Shift+Z / Ctrl+Y)"
-          >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
-              <path
-                d="m15 14 4.5-4.5L15 5m4.5 4.5h-9.2a5.3 5.3 0 0 0 0 10.6H14"
-                stroke="currentColor"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
+            <span className="topbar-divider" aria-hidden="true" />
 
-          <span className="topbar-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="btn btn-ghost btn-toolbar"
+              onClick={() => replaceProject(makeSampleProject(), '已载入示例关卡')}
+              title="载入参考图同款的 13 BEAT 示例"
+            >
+              示例
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-toolbar"
+              onClick={() => replaceProject(makeBlankProject(), '已新建空白关卡')}
+              title="新建空白关卡（可撤销）"
+            >
+              空白
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-toolbar"
+              onClick={() => fileInputRef.current?.click()}
+              title="打开 JSON 工程文件 (Ctrl+O)"
+            >
+              打开
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-toolbar"
+              onClick={saveJson}
+              title="保存 JSON 工程文件 (Ctrl+S)"
+            >
+              保存
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-toolbar"
+              onClick={() => setExportOpen(true)}
+              title="导出 SVG 或 PNG"
+            >
+              导出…
+            </button>
+          </div>
 
+          <div className="toolbar-spacer" />
+          <span className="toolbar-hint">拖动 · Shift+拖动 · Alt 磁吸</span>
           <button
             type="button"
-            className="btn btn-ghost"
-            onClick={() => replaceProject(makeSampleProject(), '已载入示例关卡')}
-            title="载入参考图同款的 13 BEAT 示例"
-          >
-            示例
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => replaceProject(makeBlankProject(), '已新建空白关卡')}
-            title="新建空白关卡（可撤销）"
-          >
-            空白
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => fileInputRef.current?.click()}
-            title="打开 JSON 工程文件 (Ctrl+O)"
-          >
-            打开
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={saveJson}
-            title="保存 JSON 工程文件 (Ctrl+S)"
-          >
-            保存
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setExportOpen(true)}
-            title="导出 SVG 或 PNG"
-          >
-            导出…
-          </button>
-
-          <span className="topbar-divider" aria-hidden="true" />
-          <button
-            type="button"
-            className="btn btn-ghost theme-toggle"
+            className="btn btn-ghost btn-toolbar theme-toggle"
             onClick={toggleTheme}
             aria-label={`当前${theme === 'light' ? '浅色' : '深色'}主题，切换到${theme === 'light' ? '深色' : '浅色'}主题`}
             title={`切换到${theme === 'light' ? '深色' : '浅色'}主题`}
@@ -603,8 +699,11 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       </header>
 
       <main className="workspace">
+        <Outliner project={present} selection={selection} onSelect={select} />
+
         <section className="stage" aria-label="图表编辑区">
           <div className="stage-bar">
+            <span className="stage-title">视口</span>
             <span className="stage-crumb" aria-live="polite">
               {selectionText || '点击分段、环境带或圆点进行编辑'}
             </span>
@@ -650,6 +749,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
                   onEdit={applyImmediate}
                   edit={edit}
                   notify={notify}
+                  tone={theme}
                 />
               </div>
             </div>
@@ -665,6 +765,29 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
           notify={notify}
         />
       </main>
+
+      <footer className="statusbar" aria-label="状态栏">
+        <div className="statusbar-group">
+          <span className="status-pill">就绪</span>
+          <span>{present.beats.length} Beat</span>
+          <span className="status-sep" aria-hidden="true" />
+          <span>{present.environments.length} 环境带</span>
+          <span className="status-sep" aria-hidden="true" />
+          <span>{present.tension.points.length} 控制点</span>
+          <span className="status-sep" aria-hidden="true" />
+          <span>总时长 {formatTime(present.durationMs)}</span>
+        </div>
+        <div className="statusbar-group statusbar-right">
+          <span>缩放 {zoom}%</span>
+          <span className="status-sep" aria-hidden="true" />
+          <span className={`save-state save-${saveState}`}>
+            <i aria-hidden="true" />
+            {saveLabel}
+          </span>
+          <span className="status-sep" aria-hidden="true" />
+          <span>{theme === 'light' ? '浅色主题' : '深色主题'}</span>
+        </div>
+      </footer>
 
       {toast ? (
         <div
