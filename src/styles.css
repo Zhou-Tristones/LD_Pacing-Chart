@@ -2807,6 +2807,11 @@ kbd {
   margin-top: 8px;
 }
 
+/* Fields inside a two-column grid must stay top-aligned with their siblings. */
+.inspector .field-grid .field {
+  margin-top: 0;
+}
+
 .statusbar {
   display: flex;
   align-items: center;
