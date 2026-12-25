@@ -12,6 +12,7 @@ import { ChartEditor } from './components/ChartEditor';
 import { ExportDialog } from './components/ExportDialog';
 import { Inspector } from './components/Inspector';
 import { Outliner } from './components/Outliner';
+import { ViewportToolbar } from './components/ViewportToolbar';
 import { downloadBlob } from './export';
 import { clamp, formatTime, sanitizeFilename } from './format';
 import { formatTensionValue } from './tension';
@@ -791,6 +792,8 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
               </button>
             </div>
           </div>
+
+          <ViewportToolbar project={present} edit={edit} onEdit={applyImmediate} />
 
           <div className="canvas-scroll">
             <div className="canvas-zoom" style={{ width: `${zoom}%` }}>

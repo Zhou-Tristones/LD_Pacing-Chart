@@ -12,11 +12,7 @@ import {
   ENV_PRESETS,
   MIN_BEAT_MS,
   MIN_ENV_MS,
-  SNAP_STEPS,
-  TENSION_STYLE_LIMITS,
   envFill,
-  isSnapStepMs,
-  snapStepLabel,
 } from '../layout';
 import {
   addEnemyPreset,
@@ -36,11 +32,9 @@ import {
   removeEnemyTag,
   removeTensionPoint,
   setBeatLocked,
-  setSnapMs,
   setPointOwner,
   setTensionEvent,
   setTensionPointLabel,
-  setTensionStyle,
   setTensionLabel,
   setDuration,
   splitBeat,
@@ -69,7 +63,6 @@ import type {
   ProjectUpdater,
   Selection,
   TensionPoint,
-  TensionStyleKey,
 } from '../types';
 import {
   DEFAULT_TENSION_LABEL,
@@ -297,72 +290,6 @@ function ColorField({
   );
 }
 
-function formatStyleValue(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toFixed(1);
-}
-
-interface StyleSliderProps {
-  label: string;
-  value: number;
-  limits: { readonly min: number; readonly max: number; readonly step: number };
-  edit: EditControls;
-  onLive: (value: number) => void;
-}
-
-/**
- * A range input that participates in the shared edit session: one pointer drag
- * (or one focus→blur keyboard session) becomes a single undo step.
- */
-function StyleSlider({ label, value, limits, edit, onLive }: StyleSliderProps) {
-  const draggingRef = useRef(false);
-
-  useEffect(() => {
-    function finishDrag() {
-      if (!draggingRef.current) return;
-      draggingRef.current = false;
-      edit.end();
-    }
-    // Release can happen outside the narrow input; end the transaction on the window.
-    window.addEventListener('pointerup', finishDrag);
-    window.addEventListener('pointercancel', finishDrag);
-    return () => {
-      window.removeEventListener('pointerup', finishDrag);
-      window.removeEventListener('pointercancel', finishDrag);
-      if (draggingRef.current) {
-        draggingRef.current = false;
-        edit.end();
-      }
-    };
-  }, [edit]);
-
-  return (
-    <label className="style-slider">
-      <span className="style-slider-label">{label}</span>
-      <input
-        type="range"
-        className="style-slider-input"
-        min={limits.min}
-        max={limits.max}
-        step={limits.step}
-        value={value}
-        aria-label={label}
-        aria-valuetext={formatStyleValue(value)}
-        onFocus={() => edit.begin()}
-        onPointerDown={() => {
-          draggingRef.current = true;
-          edit.begin();
-        }}
-        onChange={(e) => onLive(Number(e.target.value))}
-        onBlur={() => {
-          draggingRef.current = false;
-          edit.end();
-        }}
-      />
-      <output className="style-slider-value">{formatStyleValue(value)}</output>
-    </label>
-  );
-}
-
 function CollapseButton({
   collapsed,
   onToggle,
@@ -450,16 +377,6 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
         p.display[key] = checked;
       }),
     );
-  }
-
-  function liveTensionStyle(key: TensionStyleKey, value: number) {
-    edit.live((cur) => setTensionStyle(cur, key, value));
-  }
-
-  function changeSnap(raw: string) {
-    const value = Number(raw);
-    if (!isSnapStepMs(value)) return;
-    onEdit((cur) => setSnapMs(cur, value));
   }
 
   function commitTensionLabel(raw: string): boolean {
@@ -586,25 +503,6 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
         {tr("时间格式为")} <code>m'ss"</code>{tr("（例如")} <code>8'48"</code>{tr("）；只输入数字时按分钟解析（")}<code>2</code> = <code>2'00"</code>，<code>1.5</code> = <code>1'30"</code>{tr("），秒数请用双引号或双撇号（")}<code>50"</code> / <code>50''</code> {tr("= 50 秒）；所有时间按整秒显示。")}
       </p>
 
-      <label className="field">
-        <span className="field-label">{tr("吸附步长")}</span>
-        <select
-          className="field-input"
-          value={project.snapMs}
-          onChange={(e) => changeSnap(e.target.value)}
-          aria-label={tr("吸附步长")}
-        >
-          {SNAP_STEPS.map((step) => (
-            <option key={step} value={step}>
-              {snapStepLabel(step)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <p className="field-hint">
-        {tr("拖动时间、Beat / 环境段边界与锁定 Beat 平移时按此步长吸附（默认 1s）；按住 Alt 会优先磁吸到边界、控制点或环境边界，未命中时仍按此步长。Shift+Alt+拖动按此步长扩展待定 Beat；控制点情绪值始终按 0.1 变化。")}
-      </p>
-
       <div className="field metric-name-field" onKeyDown={handlePresetMenuKeyDown}>
         <span className="field-label">{tr("情绪指标名称")}</span>
         <div className="metric-name-combo">
@@ -698,29 +596,6 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
               high: tr(activePreset.high),
             })
           : tr("从右侧下拉箭头选择游戏类型预设，或直接输入自定义名称；预设只更改名称，不会改动曲线数据。纵轴为 0–10：数值越高，代表的情绪越强。")}
-      </p>
-
-      <div className="field">
-        <span className="field-label">{tr("曲线与圆点")}</span>
-        <div className="style-sliders">
-          <StyleSlider
-            label={tr("曲线粗细")}
-            value={project.tension.strokeWidth}
-            limits={TENSION_STYLE_LIMITS.strokeWidth}
-            edit={edit}
-            onLive={(value) => liveTensionStyle('strokeWidth', value)}
-          />
-          <StyleSlider
-            label={tr("控制点大小")}
-            value={project.tension.pointRadius}
-            limits={TENSION_STYLE_LIMITS.pointRadius}
-            edit={edit}
-            onLive={(value) => liveTensionStyle('pointRadius', value)}
-          />
-        </div>
-      </div>
-      <p className="field-hint">
-        {tr("拖动滑块即时调整曲线线宽和控制点圆点大小；设置随项目保存，并同步到 SVG / PNG 导出。")}
       </p>
 
       <div className="field">

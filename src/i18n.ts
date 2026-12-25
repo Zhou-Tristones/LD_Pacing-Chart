@@ -201,6 +201,11 @@ const EN: Record<string, string> = {
   '曲线与圆点': 'Curve & Points',
   '曲线粗细': 'Curve width',
   '控制点大小': 'Point size',
+  '视口工具': 'Viewport tools',
+  '视口参数': 'Viewport controls',
+  '拖动调整曲线粗细': 'Drag to adjust curve width',
+  '拖动调整控制点大小': 'Drag to adjust point size',
+  '时间与边界吸附步长': 'Snap step for time and boundaries',
   '拖动滑块即时调整曲线线宽和控制点圆点大小；设置随项目保存，并同步到 SVG / PNG 导出。':
     'Drag the sliders to adjust curve width and control-point dot size in real time; settings are saved with the project and synced to SVG / PNG exports.',
   '显示选项': 'Display Options',
