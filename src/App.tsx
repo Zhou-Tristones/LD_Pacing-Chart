@@ -253,6 +253,8 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
 
   const [zoom, setZoom] = useState(100);
   const zoomRef = useRef(100);
+  const [zoomLocked, setZoomLocked] = useState(false);
+  const zoomLockedRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const zoomAnchorRef = useRef<{
     relX: number;
@@ -261,6 +263,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     clientY: number;
   } | null>(null);
   const applyZoom = useCallback((nextZoom: number) => {
+    if (zoomLockedRef.current) return;
     const next = clampZoom(nextZoom);
     if (next === zoomRef.current) return;
     zoomAnchorRef.current = null;
@@ -292,6 +295,10 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     const scroll = scrollRef.current;
     if (!scroll) return;
     function onWheel(event: WheelEvent) {
+      if (zoomLockedRef.current) {
+        if (event.ctrlKey) event.preventDefault();
+        return;
+      }
       const current = zoomRef.current;
       const next = nextWheelZoom(current, event.deltaY, event.deltaMode);
       event.preventDefault();
@@ -319,7 +326,8 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
 
   useEffect(() => {
     zoomRef.current = zoom;
-  }, [zoom]);
+    zoomLockedRef.current = zoomLocked;
+  }, [zoom, zoomLocked]);
   const [saveState, setSaveState] = useState<SaveState>('saved');
   const [exportOpen, setExportOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(() => initialTheme ?? loadTheme());
@@ -352,6 +360,9 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
 
   const toggleSnapLocked = useCallback(() => {
     setSnapLocked((locked) => !locked);
+  }, []);
+  const toggleZoomLocked = useCallback(() => {
+    setZoomLocked((locked) => !locked);
   }, []);
 
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -712,14 +723,14 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
               <MenuItem
                 label={t('放大画布')}
                 onClick={() => applyZoom(zoomRef.current + ZOOM_STEP)}
-                disabled={zoom >= ZOOM_MAX}
+                disabled={zoomLocked || zoom >= ZOOM_MAX}
               />
               <MenuItem
                 label={t('缩小画布')}
                 onClick={() => applyZoom(zoomRef.current - ZOOM_STEP)}
-                disabled={zoom <= ZOOM_MIN}
+                disabled={zoomLocked || zoom <= ZOOM_MIN}
               />
-              <MenuItem label={t('重置为 100%')} onClick={() => applyZoom(100)} />
+              <MenuItem label={t('重置为 100%')} onClick={() => applyZoom(100)} disabled={zoomLocked} />
               <div className="menu-sep" />
               <MenuItem
                 label={theme === 'light' ? t('切换深色主题') : t('切换浅色主题')}
@@ -876,7 +887,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
                 type="button"
                 className="zoom-btn"
                 onClick={() => applyZoom(zoomRef.current - ZOOM_STEP)}
-                disabled={zoom <= ZOOM_MIN}
+                disabled={zoomLocked || zoom <= ZOOM_MIN}
                 aria-label={t('缩小画布')}
                 title={t('缩小画布')}
               >
@@ -886,6 +897,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
                 type="button"
                 className="zoom-value"
                 onClick={() => applyZoom(100)}
+                disabled={zoomLocked}
                 title={t('重置为适应宽度（100%）')}
               >
                 {zoom}%
@@ -894,11 +906,32 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
                 type="button"
                 className="zoom-btn"
                 onClick={() => applyZoom(zoomRef.current + ZOOM_STEP)}
-                disabled={zoom >= ZOOM_MAX}
+                disabled={zoomLocked || zoom >= ZOOM_MAX}
                 aria-label={t('放大画布')}
                 title={t('放大画布')}
               >
                 +
+              </button>
+              <button
+                type="button"
+                className="zoom-lock-btn"
+                aria-pressed={zoomLocked}
+                aria-label={t('锁定缩放')}
+                title={
+                  zoomLocked
+                    ? t('缩放已锁定：滚轮、双指、按钮与菜单均不会改变缩放')
+                    : t('缩放未锁定：可滚轮、双指或按钮缩放画布')
+                }
+                onClick={toggleZoomLocked}
+              >
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3.5" y="7" width="9" height="6.5" rx="1.3" />
+                  {zoomLocked ? (
+                    <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+                  ) : (
+                    <path d="M5.5 7V5.2a2.5 2.5 0 0 1 4.7-1.2" />
+                  )}
+                </svg>
               </button>
             </div>
           </div>

@@ -516,6 +516,9 @@ const EN: Record<string, string> = {
   "锁定吸附": "Lock snapping",
   "吸附已锁定：拖动时自动吸附到固定步长与邻近目标，无需按住 Alt": "Snapping locked: drags follow the fixed step and snap to nearby targets without holding Alt",
   "吸附未锁定：自由拖动；按住 Alt 可临时吸附": "Snapping unlocked: drag freely; hold Alt to snap temporarily",
+  "锁定缩放": "Lock zoom",
+  "缩放已锁定：滚轮、双指、按钮与菜单均不会改变缩放": "Zoom locked: wheel, pinch, buttons, and menu will not change the zoom",
+  "缩放未锁定：可滚轮、双指或按钮缩放画布": "Zoom unlocked: use the wheel, pinch, or buttons to zoom the canvas",
   "拖动 · Shift+拖动 · 吸附已锁定": "Drag · Shift+drag · Snapping locked",
   "拖动 · Shift+拖动 · Alt 临时吸附": "Drag · Shift+drag · Alt temporary snap",
 };
