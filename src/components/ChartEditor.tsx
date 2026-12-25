@@ -539,7 +539,9 @@ export function ChartEditor({
       if (!moved) return;
       edit.live(preview);
       setTip({
-        x: timeToX(moved.startMs, layout, base.durationMs),
+        // The live preview may already extend total duration; map the guide line against
+        // the preview timeline so it never drifts outside the plot's right edge.
+        x: timeToX(moved.startMs, layout, preview.durationMs),
         y: p.y,
         text: `${formatTime(moved.startMs)} – ${formatTime(moved.endMs)}`,
       });
