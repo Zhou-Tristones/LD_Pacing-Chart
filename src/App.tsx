@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -38,6 +39,7 @@ import {
 } from './model';
 import { isPointLocked } from './ownership';
 import { tryParseProject } from './validate';
+import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clampZoom, nextWheelZoom } from './zoom';
 import type {
   EditControls,
   Notify,
@@ -49,9 +51,6 @@ import type {
 
 const AUTOSAVE_KEY = 'pacing-chart:v1:autosave';
 const MAX_HISTORY = 100;
-const ZOOM_MIN = 50;
-const ZOOM_MAX = 200;
-const ZOOM_STEP = 25;
 
 interface History {
   past: Project[];
@@ -218,6 +217,74 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
   }, []);
 
   const [zoom, setZoom] = useState(100);
+  const zoomRef = useRef(100);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const zoomAnchorRef = useRef<{
+    relX: number;
+    relY: number;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
+  const applyZoom = useCallback((nextZoom: number) => {
+    const next = clampZoom(nextZoom);
+    if (next === zoomRef.current) return;
+    zoomAnchorRef.current = null;
+    zoomRef.current = next;
+    setZoom(next);
+  }, []);
+
+  // Keep the point under the cursor stationary while wheel-zooming.
+  useLayoutEffect(() => {
+    const anchor = zoomAnchorRef.current;
+    const scroll = scrollRef.current;
+    if (!anchor || !scroll) return;
+    zoomAnchorRef.current = null;
+    const zoomEl = scroll.querySelector<HTMLElement>('.canvas-zoom');
+    if (!zoomEl) return;
+    const rect = zoomEl.getBoundingClientRect();
+    scroll.scrollLeft = Math.round(
+      scroll.scrollLeft + rect.left + anchor.relX * rect.width - anchor.clientX,
+    );
+    scroll.scrollTop = Math.round(
+      scroll.scrollTop + rect.top + anchor.relY * rect.height - anchor.clientY,
+    );
+    window.requestAnimationFrame(() => {
+      zoomEl.style.transition = '';
+    });
+  }, [zoom]);
+
+  useEffect(() => {
+    const scroll = scrollRef.current;
+    if (!scroll) return;
+    function onWheel(event: WheelEvent) {
+      const current = zoomRef.current;
+      const next = nextWheelZoom(current, event.deltaY, event.deltaMode);
+      event.preventDefault();
+      if (next === current) return;
+      const zoomEl = scrollRef.current?.querySelector<HTMLElement>('.canvas-zoom') ?? null;
+      if (zoomEl) {
+        const rect = zoomEl.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          zoomAnchorRef.current = {
+            relX: (event.clientX - rect.left) / rect.width,
+            relY: (event.clientY - rect.top) / rect.height,
+            clientX: event.clientX,
+            clientY: event.clientY,
+          };
+        }
+        // Wheel zoom should track the cursor immediately, without a width transition.
+        zoomEl.style.transition = 'none';
+      }
+      zoomRef.current = next;
+      setZoom(next);
+    }
+    scroll.addEventListener('wheel', onWheel, { passive: false });
+    return () => scroll.removeEventListener('wheel', onWheel);
+  }, []);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
   const [saveState, setSaveState] = useState<SaveState>('saved');
   const [exportOpen, setExportOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(() => initialTheme ?? loadTheme());
@@ -603,15 +670,15 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
             <AppMenu label={t('视图')} ariaLabel={t('视图菜单')}>
               <MenuItem
                 label={t('放大画布')}
-                onClick={() => setZoom((value) => clamp(value + ZOOM_STEP, ZOOM_MIN, ZOOM_MAX))}
+                onClick={() => applyZoom(zoomRef.current + ZOOM_STEP)}
                 disabled={zoom >= ZOOM_MAX}
               />
               <MenuItem
                 label={t('缩小画布')}
-                onClick={() => setZoom((value) => clamp(value - ZOOM_STEP, ZOOM_MIN, ZOOM_MAX))}
+                onClick={() => applyZoom(zoomRef.current - ZOOM_STEP)}
                 disabled={zoom <= ZOOM_MIN}
               />
-              <MenuItem label={t('重置为 100%')} onClick={() => setZoom(100)} />
+              <MenuItem label={t('重置为 100%')} onClick={() => applyZoom(100)} />
               <div className="menu-sep" />
               <MenuItem
                 label={theme === 'light' ? t('切换深色主题') : t('切换浅色主题')}
@@ -765,7 +832,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
               <button
                 type="button"
                 className="zoom-btn"
-                onClick={() => setZoom((value) => clamp(value - ZOOM_STEP, ZOOM_MIN, ZOOM_MAX))}
+                onClick={() => applyZoom(zoomRef.current - ZOOM_STEP)}
                 disabled={zoom <= ZOOM_MIN}
                 aria-label={t('缩小画布')}
                 title={t('缩小画布')}
@@ -775,7 +842,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
               <button
                 type="button"
                 className="zoom-value"
-                onClick={() => setZoom(100)}
+                onClick={() => applyZoom(100)}
                 title={t('重置为适应宽度（100%）')}
               >
                 {zoom}%
@@ -783,7 +850,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
               <button
                 type="button"
                 className="zoom-btn"
-                onClick={() => setZoom((value) => clamp(value + ZOOM_STEP, ZOOM_MIN, ZOOM_MAX))}
+                onClick={() => applyZoom(zoomRef.current + ZOOM_STEP)}
                 disabled={zoom >= ZOOM_MAX}
                 aria-label={t('放大画布')}
                 title={t('放大画布')}
@@ -795,7 +862,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
 
           <ViewportToolbar project={present} edit={edit} onEdit={applyImmediate} />
 
-          <div className="canvas-scroll">
+          <div className="canvas-scroll" ref={scrollRef}>
             <div className="canvas-zoom" style={{ width: `${zoom}%` }}>
               <div className="canvas-card">
                 <ChartEditor
