@@ -13,6 +13,7 @@ import { ChartEditor } from './components/ChartEditor';
 import { ExportDialog } from './components/ExportDialog';
 import { Inspector } from './components/Inspector';
 import { Outliner } from './components/Outliner';
+import { ShortcutGuide } from './components/ShortcutGuide';
 import { ViewportToolbar } from './components/ViewportToolbar';
 import { downloadBlob } from './export';
 import { clamp, formatTime, sanitizeFilename } from './format';
@@ -330,6 +331,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
   }, [zoom, zoomLocked]);
   const [saveState, setSaveState] = useState<SaveState>('saved');
   const [exportOpen, setExportOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(() => initialTheme ?? loadTheme());
   const [language, setLanguage] = useState<Language>(() => loadLanguage());
   // Snapping starts locked (1s grid by default) on every fresh page load; unlocking is session-only.
@@ -625,6 +627,12 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
 
     function onKeyDown(event: KeyboardEvent) {
       if (exportOpen) return;
+      if (event.key === 'F1') {
+        event.preventDefault();
+        setGuideOpen(true);
+        return;
+      }
+      if (guideOpen) return;
       if (isEditableTarget(event.target)) return;
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
@@ -672,7 +680,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [deleteSelected, exportOpen, redo, saveJson, select, splitSelected, undo]);
+  }, [deleteSelected, exportOpen, guideOpen, redo, saveJson, select, splitSelected, undo]);
 
   const history = historyRef.current;
   const canUndo = history.past.length > 0;
@@ -736,6 +744,8 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
                 label={theme === 'light' ? t('切换深色主题') : t('切换浅色主题')}
                 onClick={toggleTheme}
               />
+              <div className="menu-sep" />
+              <MenuItem label={t('操作指南…')} shortcut="F1" onClick={() => setGuideOpen(true)} />
             </AppMenu>
           </nav>
 
@@ -1015,6 +1025,8 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
           language={language}
         />
       ) : null}
+
+      {guideOpen ? <ShortcutGuide onClose={() => setGuideOpen(false)} language={language} /> : null}
     </div>
   );
 }

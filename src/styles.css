@@ -1709,6 +1709,123 @@ kbd {
   color: var(--ink-body);
 }
 
+/* ------------------------------------------------------- shortcut guide */
+
+.shortcut-guide-modal {
+  width: min(840px, 100%);
+}
+
+.shortcut-guide-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.shortcut-group {
+  padding: 13px 15px 14px;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.shortcut-group h3 {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: 0.02em;
+}
+
+.shortcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.shortcut-row {
+  display: grid;
+  grid-template-columns: minmax(118px, max-content) minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-body);
+}
+
+.shortcut-keys {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 5px;
+  align-items: center;
+}
+
+.shortcut-combo {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+
+.shortcut-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--ink);
+  white-space: nowrap;
+  background: var(--panel);
+  border: 1px solid var(--line-slate);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+}
+
+.shortcut-plus,
+.shortcut-or {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.shortcut-desc {
+  min-width: 0;
+}
+
+.shortcut-guide-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  margin-bottom: 4px;
+  background: var(--hover-soft);
+  border-radius: 8px;
+}
+
+.shortcut-guide-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+@media (max-width: 760px) {
+  .shortcut-guide-groups {
+    grid-template-columns: 1fr;
+  }
+
+  .shortcut-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}
+
 /* -------------------------------------------------------------------- toast */
 
 .toast {
