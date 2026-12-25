@@ -147,6 +147,7 @@ export function Outliner({ project, selection, onSelect, language = 'zh' }: Outl
             {environments.map(({ env, index }) => {
               const active = selection?.type === 'env' && selection.id === env.id;
               const undecided = env.kind === 'undecided';
+              const hasLabel = Boolean(env.label?.trim());
               return (
                 <li key={env.id}>
                   <button
@@ -167,7 +168,9 @@ export function Outliner({ project, selection, onSelect, language = 'zh' }: Outl
                     <span className="outliner-row-main">
                       <span className="outliner-row-title">
                         <span className="outliner-index">{String(index + 1).padStart(2, '0')}</span>
-                        <span className="outliner-row-name">{env.label || t('未命名')}</span>
+                        <span className={`outliner-row-name${hasLabel ? ' is-labeled' : ''}`}>
+                          {env.label || t('未命名')}
+                        </span>
                         {undecided ? <span className="outliner-badge">{t('待定')}</span> : null}
                       </span>
                       <span className="outliner-row-meta">
