@@ -4,11 +4,12 @@ import { EXPORT_FONT_FACE_CSS } from './fonts';
 import { formatDuration, sanitizeFilename } from './format';
 import { computeLayout } from './layout';
 import type { Project } from './types';
+import type { Language } from './i18n';
 
 const EXPORT_METADATA_NOTE = 'Pacing chart exported by Pacing Chart Studio';
 
 /** Standalone SVG markup with embedded font data: opens directly in browsers, Figma, etc. */
-export function buildSvgMarkup(project: Project): string {
+export function buildSvgMarkup(project: Project, language: Language = 'zh'): string {
   const layout = computeLayout(project);
   // Render the <svg> root itself so React knows it is in SVG namespace while serialising
   // (otherwise it treats camelCase tags like <clipPath> as mis-cased HTML elements).
@@ -24,14 +25,14 @@ export function buildSvgMarkup(project: Project): string {
       <defs>
         <style>{EXPORT_FONT_FACE_CSS}</style>
       </defs>
-      <ChartVisuals project={project} layout={layout} idPrefix="export" />
+      <ChartVisuals project={project} layout={layout} idPrefix="export" language={language} />
     </svg>,
   );
   return `<?xml version="1.0" encoding="UTF-8"?>\n${svg}\n`;
 }
 
-export function buildSvgBlob(project: Project): Blob {
-  return new Blob([buildSvgMarkup(project)], { type: 'image/svg+xml;charset=utf-8' });
+export function buildSvgBlob(project: Project, language: Language = 'zh'): Blob {
+  return new Blob([buildSvgMarkup(project, language)], { type: 'image/svg+xml;charset=utf-8' });
 }
 
 export function exportBaseName(project: Project): string {
@@ -39,14 +40,14 @@ export function exportBaseName(project: Project): string {
 }
 
 /** Rasterise the exported SVG in the browser at 2x or 3x for crisp print / slides. */
-export async function renderPngBlob(project: Project, scale: 2 | 3): Promise<Blob> {
+export async function renderPngBlob(project: Project, scale: 2 | 3, language: Language = 'zh'): Promise<Blob> {
   if (typeof document === 'undefined' || typeof Image === 'undefined') {
     throw new Error('PNG 导出需要在浏览器中运行');
   }
   const layout = computeLayout(project);
   const width = Math.round(layout.width * scale);
   const height = Math.round(layout.height * scale);
-  const svgBlob = buildSvgBlob(project);
+  const svgBlob = buildSvgBlob(project, language);
   const url = URL.createObjectURL(svgBlob);
   try {
     const image = new Image();

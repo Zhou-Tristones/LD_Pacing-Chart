@@ -55,6 +55,7 @@ import type { Beat, EnemyTag, Project } from '../types';
 import { clamp, formatDuration } from '../format';
 import { TENSION_MAX } from '../tension';
 import { CHART_PALETTES, type ChartTone } from '../chartTone';
+import { displayMetricLabel, type Language } from '../i18n';
 
 export interface ChartVisualsProps {
   project: Project;
@@ -63,6 +64,7 @@ export interface ChartVisualsProps {
   idPrefix?: string;
   /** Canvas palette; exports keep the default light paper regardless of the editor theme. */
   tone?: ChartTone;
+  language?: Language;
 }
 
 type TextProps = SVGProps<SVGTextElement> & { children?: ReactNode };
@@ -216,13 +218,20 @@ function layoutEnemyCards(
  * Pure, non-interactive chart artwork. Shared by the editor and the SVG/PNG exporters,
  * so the exported chart is always exactly what is on screen (minus selection overlays).
  */
-export function ChartVisuals({ project, layout, idPrefix = 'pacing', tone = 'light' }: ChartVisualsProps) {
+export function ChartVisuals({
+  project,
+  layout,
+  idPrefix = 'pacing',
+  tone = 'light',
+  language = 'zh',
+}: ChartVisualsProps) {
   const { display, durationMs } = project;
   const palette = CHART_PALETTES[tone];
   const beatFillForTone = (beat: Beat): string =>
     beat.color ??
     (tone === 'dark' && beat.kind === 'traversal' ? palette.traversal : beatFill(beat));
   const beatWidths = project.beats.map((b) => timeToX(b.endMs, layout, durationMs) - timeToX(b.startMs, layout, durationMs));
+  const metricLabel = displayMetricLabel(language, project.tension.label);
   const envWidths = project.environments.map(
     (e) => envTimeToX(e.endMs, layout, durationMs) - envTimeToX(e.startMs, layout, durationMs),
   );
@@ -236,7 +245,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing', tone = 'lig
   const titleSize = showTitle ? fitFontSize(project.title, TITLE_FONT_SIZE, titleMaxWidth, 14, 600) : TITLE_FONT_SIZE;
   const metricTitleY = layout.beatTop + layout.beatHeight / 2;
   const metricTitleSize = fitFontSize(
-    project.tension.label,
+    metricLabel,
     TENSION_LABEL_FONT_SIZE,
     layout.beatHeight - 24,
     11,
@@ -607,7 +616,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing', tone = 'lig
           transform={`rotate(-90 ${METRIC_TITLE_X} ${metricTitleY})`}
           fill={palette.ink}
         >
-          {project.tension.label}
+          {metricLabel}
         </ChartText>
       </g>
 

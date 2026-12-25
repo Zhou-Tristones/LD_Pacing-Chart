@@ -32,6 +32,7 @@ import { isPointLocked, isTimeInLockedBeat } from '../ownership';
 import type { EditControls, Notify, Project, Selection, TensionPoint } from '../types';
 import { ChartVisuals } from './ChartVisuals';
 import type { ChartTone } from '../chartTone';
+import { translate, type Language } from '../i18n';
 import {
   POINT_HOVER_DELAY_MS,
   estimateTextWidth,
@@ -51,6 +52,7 @@ export interface ChartEditorProps {
   notify: Notify;
   /** Canvas palette, following the editor theme while exports stay light. */
   tone?: ChartTone;
+  language?: Language;
 }
 
 type DragState =
@@ -204,7 +206,17 @@ function hitEnvBoundaryTimeAt(x: number, y: number, project: Project, layout: La
  * Interactive chart: visuals + transparent hit zones + selection overlays + drag handling.
  * Pointer hit-testing is coordinate based, so hit zones stay generous and the visuals stay clean.
  */
-export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify, tone = 'light' }: ChartEditorProps) {
+export function ChartEditor({
+  project,
+  selection,
+  edit,
+  onEdit,
+  onSelect,
+  notify,
+  tone = 'light',
+  language = 'zh',
+}: ChartEditorProps) {
+  const t = (key: string, vars?: Record<string, string | number>) => translate(language, key, vars);
   const layout = useMemo(() => computeLayout(project), [project]);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -563,7 +575,7 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     setTip({
       x: timeToX(moved.t, layout, base.durationMs),
       y: tensionToY(moved.v, layout),
-      text: formatPointDragTip(moved.t, base.tension.label, basePoint.v, moved.v),
+      text: formatPointDragTip(moved.t, base.tension.label, basePoint.v, moved.v, language),
     });
   }
 
@@ -624,15 +636,15 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     }
     // Accept a double-click anywhere in the tension plot: the new point lands at the
     // clicked time/value. Double-clicking on the curve likewise adds it right on the curve.
-    const t = xToTime(p.x, layout, project.durationMs);
+    const timeMs = xToTime(p.x, layout, project.durationMs);
     const v = yToTension(p.y, layout);
-    if (isTimeInLockedBeat(project, t)) {
-      notify('该时间处于锁定区间内，不能添加控制点', 'error');
+    if (isTimeInLockedBeat(project, timeMs)) {
+      notify(t('该时间处于锁定区间内，不能添加控制点'), 'error');
       return;
     }
-    const result = addTensionPoint(project, t, v);
+    const result = addTensionPoint(project, timeMs, v);
     if (!result) {
-      notify('控制点太密了：与相邻点至少间隔 0.1 秒', 'error');
+      notify(t('控制点太密了：与相邻点至少间隔 0.1 秒'), 'error');
       return;
     }
     onEdit(result.project);
@@ -669,13 +681,13 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     : null;
   const hoverEventLines = hoverPointInfo
     ? wrapTooltipText(
-        formatPointEventTooltip(hoverPointInfo.event),
+        formatPointEventTooltip(hoverPointInfo.event, language),
         POINT_HOVER_MAX_EVENT_WIDTH,
         POINT_HOVER_EVENT_FONT_SIZE,
       )
     : [];
   const hoverMetricText = hoverPointInfo
-    ? formatPointMetricTooltip(project.tension.label, hoverPointInfo.v)
+    ? formatPointMetricTooltip(project.tension.label, hoverPointInfo.v, language)
     : '';
   const pointHoverWidth =
     Math.max(
@@ -710,7 +722,7 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
       viewBox={`0 0 ${layout.width} ${layout.height}`}
       width="100%"
       role="img"
-      aria-label={`${project.title || '关卡节奏图'} — 可编辑节奏图`}
+      aria-label={t('{title} — 可编辑节奏图', { title: project.title || t('关卡节奏图') })}
       preserveAspectRatio="xMidYMid meet"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -734,7 +746,7 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
       }}
       onDoubleClick={handleDoubleClick}
     >
-      <ChartVisuals project={project} layout={layout} idPrefix="chart" tone={tone} />
+      <ChartVisuals project={project} layout={layout} idPrefix="chart" tone={tone} language={language} />
 
       {/* Boundary hit zones */}
       <g data-layer="hit-zones">
@@ -780,7 +792,7 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
           height={layout.beatHeight + 4}
           fill="transparent"
         >
-          <title>向右拖动延长关卡总时长，新增部分为待定区间</title>
+          <title>{t('向右拖动延长关卡总时长，新增部分为待定区间')}</title>
         </rect>
         {project.environments.map((env, i) =>
           i === 0 ? null : (

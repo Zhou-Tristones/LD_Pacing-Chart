@@ -5,6 +5,7 @@ import type {
 } from 'react';
 import { ENEMY_NAME_MAX_LENGTH } from '../enemies';
 import { formatTime, parseTime } from '../format';
+import { displayMetricLabel, getActiveLanguage, tr, type Language } from '../i18n';
 import {
   BEAT_PRESETS,
   DEFAULT_BEAT_COLOR,
@@ -93,6 +94,7 @@ export interface InspectorProps {
   onEdit: (updater: ProjectUpdater) => void;
   onSelect: (selection: Selection) => void;
   notify: Notify;
+  language?: Language;
 }
 
 type InspectorTab = 'element' | 'project';
@@ -264,7 +266,7 @@ function ColorField({
               className={`swatch${active ? ' is-active' : ''}`}
               style={{ backgroundColor: color }}
               onClick={() => onPick(color)}
-              aria-label={`${label}预设 ${color}`}
+              aria-label={tr("{label}预设 {color}", { label, color })}
               title={color}
             >
               {active ? <span className="swatch-check">✓</span> : null}
@@ -279,13 +281,13 @@ function ColorField({
             onFocus={onLiveBegin}
             onChange={(e) => onLiveColor(e.target.value)}
             onBlur={onLiveEnd}
-            aria-label={`${label}自定义颜色`}
-            title="自定义颜色"
+            aria-label={tr("{label}自定义颜色", { label })}
+            title={tr("自定义颜色")}
           />
         </span>
         {allowDefault && !isDefault && onReset ? (
           <button type="button" className="btn btn-small btn-ghost" onClick={onReset}>
-            默认
+            {tr("默认")}
           </button>
         ) : null}
       </div>
@@ -374,8 +376,8 @@ function CollapseButton({
       className="insp-collapse-btn"
       onClick={onToggle}
       aria-expanded={!collapsed}
-      aria-label={collapsed ? `展开${label}` : `收起${label}`}
-      title={collapsed ? `展开${label}` : `收起${label}`}
+      aria-label={collapsed ? tr("展开{label}", { label }) : tr("收起{label}", { label })}
+      title={collapsed ? tr("展开{label}", { label }) : tr("收起{label}", { label })}
     >
       <svg
         viewBox="0 0 16 16"
@@ -427,7 +429,7 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
   function commitDuration(raw: string): boolean {
     const ms = parseTime(raw);
     if (ms === null) {
-      notify('时间格式无效，例如 8\'48"', 'error');
+      notify(tr("时间格式无效，例如 8'48\""), 'error');
       return false;
     }
     try {
@@ -435,7 +437,7 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
       edit.live(() => next);
       return true;
     } catch (err) {
-      notify(err instanceof Error ? err.message : '修改总时长失败', 'error');
+      notify(err instanceof Error ? err.message : tr("修改总时长失败"), 'error');
       return false;
     }
   }
@@ -461,11 +463,11 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
   function commitTensionLabel(raw: string): boolean {
     const label = raw.trim().replace(/\s+/g, ' ');
     if (!label) {
-      notify('情绪指标名称不能为空', 'error');
+      notify(tr("情绪指标名称不能为空"), 'error');
       return false;
     }
     if (Array.from(label).length > TENSION_LABEL_MAX_LENGTH) {
-      notify(`情绪指标名称不能超过 ${TENSION_LABEL_MAX_LENGTH} 个字符`, 'error');
+      notify(tr("情绪指标名称不能超过 {max} 个字符", { max: TENSION_LABEL_MAX_LENGTH }), 'error');
       return false;
     }
     edit.live((cur) => setTensionLabel(cur, label));
@@ -511,14 +513,14 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
     project.environments.filter((env) => env.kind === 'undecided').length;
 
   return (
-    <section className={`insp-card${collapsed ? ' is-collapsed' : ''}`} aria-label="项目设置">
+    <section className={`insp-card${collapsed ? ' is-collapsed' : ''}`} aria-label={tr("项目设置")}>
       <div className="insp-card-head">
-        <h3>项目设置</h3>
+        <h3>{tr("项目设置")}</h3>
         <div className="insp-card-head-actions">
           <CollapseButton
             collapsed={collapsed}
             onToggle={() => setCollapsed((value) => !value)}
-            label="项目设置"
+            label={tr("项目设置")}
           />
         </div>
       </div>
@@ -529,66 +531,66 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
         aria-live="polite"
         data-undecided-count={undecidedCount}
       >
-        <span className="pending-beats-label">待定区间</span>
-        <strong className="pending-beats-count">{undecidedCount} 个</strong>
+        <span className="pending-beats-label">{tr("待定区间")}</span>
+        <strong className="pending-beats-count">{undecidedCount} {tr("个")}</strong>
         <span className="pending-beats-hint">
           {undecidedCount > 0
-            ? '可在元素属性中把待定区间确定为移动、战斗、自定义区间或环境段。'
-            : '所有区间类型已确定。'}
+            ? tr("可在元素属性中把待定区间确定为移动、战斗、自定义区间或环境段。")
+            : tr("所有区间类型已确定。")}
         </span>
       </p>
 
       <label className="field">
-        <span className="field-label">标题</span>
+        <span className="field-label">{tr("标题")}</span>
         <DraftInput
           value={project.title}
           onCommit={commitTitle}
           onBegin={() => edit.begin()}
           onEnd={() => edit.end()}
-          ariaLabel="项目标题"
-          placeholder="关卡名称"
+          ariaLabel={tr("项目标题")}
+          placeholder={tr("关卡名称")}
           maxLength={80}
         />
       </label>
 
       <div className="field-grid">
         <label className="field">
-          <span className="field-label">总时长</span>
+          <span className="field-label">{tr("总时长")}</span>
           <DraftInput
             value={formatTime(project.durationMs)}
             onCommit={commitDuration}
             onBegin={() => edit.begin()}
             onEnd={() => edit.end()}
-            ariaLabel="项目总时长"
+            ariaLabel={tr("项目总时长")}
             inputMode="text"
             selectOnFocus
             placeholder="8'48&quot;"
           />
         </label>
         <label className="field">
-          <span className="field-label">修改方式</span>
+          <span className="field-label">{tr("修改方式")}</span>
           <select
             className="field-input"
             value={durationMode}
             onChange={(e) => setDurationMode(e.target.value as DurationMode)}
-            aria-label="修改总时长的方式"
+            aria-label={tr("修改总时长的方式")}
           >
-            <option value="extend">仅延长/缩短最后一段</option>
-            <option value="scale">等比缩放全部分段</option>
+            <option value="extend">{tr("仅延长/缩短最后一段")}</option>
+            <option value="scale">{tr("等比缩放全部分段")}</option>
           </select>
         </label>
       </div>
       <p className="field-hint">
-        时间格式为 <code>m'ss"</code>（例如 <code>8'48"</code>）；只输入数字时按分钟解析（<code>2</code> = <code>2'00"</code>，<code>1.5</code> = <code>1'30"</code>），秒数请用双引号或双撇号（<code>50"</code> / <code>50''</code> = 50 秒）；所有时间按整秒显示。
+        {tr("时间格式为")} <code>m'ss"</code>{tr("（例如")} <code>8'48"</code>{tr("）；只输入数字时按分钟解析（")}<code>2</code> = <code>2'00"</code>，<code>1.5</code> = <code>1'30"</code>{tr("），秒数请用双引号或双撇号（")}<code>50"</code> / <code>50''</code> {tr("= 50 秒）；所有时间按整秒显示。")}
       </p>
 
       <label className="field">
-        <span className="field-label">吸附步长</span>
+        <span className="field-label">{tr("吸附步长")}</span>
         <select
           className="field-input"
           value={project.snapMs}
           onChange={(e) => changeSnap(e.target.value)}
-          aria-label="吸附步长"
+          aria-label={tr("吸附步长")}
         >
           {SNAP_STEPS.map((step) => (
             <option key={step} value={step}>
@@ -598,19 +600,19 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
         </select>
       </label>
       <p className="field-hint">
-        拖动时间、Beat / 环境段边界与锁定 Beat 平移时按此步长吸附（默认 1s）；按住 Alt 会优先磁吸到边界、控制点或环境边界，未命中时仍按此步长。Shift+Alt+拖动按此步长扩展待定 Beat；控制点情绪值始终按 0.1 变化。
+        {tr("拖动时间、Beat / 环境段边界与锁定 Beat 平移时按此步长吸附（默认 1s）；按住 Alt 会优先磁吸到边界、控制点或环境边界，未命中时仍按此步长。Shift+Alt+拖动按此步长扩展待定 Beat；控制点情绪值始终按 0.1 变化。")}
       </p>
 
       <div className="field metric-name-field" onKeyDown={handlePresetMenuKeyDown}>
-        <span className="field-label">情绪指标名称</span>
+        <span className="field-label">{tr("情绪指标名称")}</span>
         <div className="metric-name-combo">
           <DraftInput
             value={project.tension.label}
             onCommit={commitTensionLabel}
             onBegin={() => edit.begin()}
             onEnd={() => edit.end()}
-            ariaLabel="情绪指标名称"
-            placeholder={DEFAULT_TENSION_LABEL}
+            ariaLabel={tr("情绪指标名称")}
+            placeholder={displayMetricLabel(getActiveLanguage(), DEFAULT_TENSION_LABEL)}
             maxLength={TENSION_LABEL_MAX_LENGTH}
             selectOnFocus
           />
@@ -618,11 +620,11 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
             ref={presetToggleRef}
             type="button"
             className="metric-name-toggle"
-            aria-label="选择游戏类型预设"
+            aria-label={tr("选择游戏类型预设")}
             aria-haspopup="listbox"
             aria-expanded={presetMenuOpen}
             aria-controls={presetMenuOpen ? 'metric-preset-menu' : undefined}
-            title="选择游戏类型预设"
+            title={tr("选择游戏类型预设")}
             onClick={() => setPresetMenuOpen((open) => !open)}
           >
             <svg className="metric-name-chevron" viewBox="0 0 16 16" aria-hidden="true">
@@ -643,7 +645,7 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
             id="metric-preset-menu"
             className="metric-preset-menu"
             role="listbox"
-            aria-label="游戏类型预设"
+            aria-label={tr("游戏类型预设")}
           >
             {TENSION_LABEL_PRESETS.map((preset) => {
               const active = activePreset?.id === preset.id;
@@ -655,11 +657,18 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
                   aria-selected={active}
                   className={`metric-preset-option${active ? ' is-active' : ''}`}
                   onClick={() => selectTensionPreset(preset.label)}
-                  title={`${preset.gameType} · ${preset.label}：0 表示${preset.low}，10 表示${preset.high}`}
+                  title={tr("{gameType} · {label}：0 表示{low}，10 表示{high}", {
+                    gameType: tr(preset.gameType),
+                    label: displayMetricLabel(getActiveLanguage(), preset.label),
+                    low: tr(preset.low),
+                    high: tr(preset.high),
+                  })}
                 >
                   <span className="metric-preset-option-main">
-                    <span className="metric-preset-type">{preset.gameType}</span>
-                    <span className="metric-preset-option-label">{preset.label}</span>
+                    <span className="metric-preset-type">{tr(preset.gameType)}</span>
+                    <span className="metric-preset-option-label">
+                      {displayMetricLabel(getActiveLanguage(), preset.label)}
+                    </span>
                   </span>
                   {active && (
                     <svg className="metric-preset-check" viewBox="0 0 16 16" aria-hidden="true">
@@ -681,22 +690,26 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
       </div>
       <p className="field-hint">
         {activePreset
-          ? `当前预设「${activePreset.gameType}」：0 表示“${activePreset.low}”，10 表示“${activePreset.high}”。预设只更改名称，不会改动曲线数据。`
-          : '从右侧下拉箭头选择游戏类型预设，或直接输入自定义名称；预设只更改名称，不会改动曲线数据。纵轴为 0–10：数值越高，代表的情绪越强。'}
+          ? tr("当前预设「{gameType}」：0 表示“{low}”，10 表示“{high}”。预设只更改名称，不会改动曲线数据。", {
+              gameType: tr(activePreset.gameType),
+              low: tr(activePreset.low),
+              high: tr(activePreset.high),
+            })
+          : tr("从右侧下拉箭头选择游戏类型预设，或直接输入自定义名称；预设只更改名称，不会改动曲线数据。纵轴为 0–10：数值越高，代表的情绪越强。")}
       </p>
 
       <div className="field">
-        <span className="field-label">曲线与圆点</span>
+        <span className="field-label">{tr("曲线与圆点")}</span>
         <div className="style-sliders">
           <StyleSlider
-            label="曲线粗细"
+            label={tr("曲线粗细")}
             value={project.tension.strokeWidth}
             limits={TENSION_STYLE_LIMITS.strokeWidth}
             edit={edit}
             onLive={(value) => liveTensionStyle('strokeWidth', value)}
           />
           <StyleSlider
-            label="控制点大小"
+            label={tr("控制点大小")}
             value={project.tension.pointRadius}
             limits={TENSION_STYLE_LIMITS.pointRadius}
             edit={edit}
@@ -705,11 +718,11 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
         </div>
       </div>
       <p className="field-hint">
-        拖动滑块即时调整曲线线宽和控制点圆点大小；设置随项目保存，并同步到 SVG / PNG 导出。
+        {tr("拖动滑块即时调整曲线线宽和控制点圆点大小；设置随项目保存，并同步到 SVG / PNG 导出。")}
       </p>
 
       <div className="field">
-        <span className="field-label">显示选项</span>
+        <span className="field-label">{tr("显示选项")}</span>
         <div className="checkbox-grid">
           <label className="checkbox">
             <input
@@ -717,7 +730,7 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
               checked={project.display.showTitle}
               onChange={(e) => toggleDisplay('showTitle', e.target.checked)}
             />
-            <span>显示标题</span>
+            <span>{tr("显示标题")}</span>
           </label>
           <label className="checkbox">
             <input
@@ -725,7 +738,7 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
               checked={project.display.showBeatCount}
               onChange={(e) => toggleDisplay('showBeatCount', e.target.checked)}
             />
-            <span>显示 BEAT 数量</span>
+            <span>{tr("显示 BEAT 数量")}</span>
           </label>
           <label className="checkbox">
             <input
@@ -733,7 +746,7 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
               checked={project.display.showDuration}
               onChange={(e) => toggleDisplay('showDuration', e.target.checked)}
             />
-            <span>显示总时长</span>
+            <span>{tr("显示总时长")}</span>
           </label>
           <label className="checkbox">
             <input
@@ -741,7 +754,7 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
               checked={project.display.showMinuteGrid}
               onChange={(e) => toggleDisplay('showMinuteGrid', e.target.checked)}
             />
-            <span>显示分钟网格</span>
+            <span>{tr("显示分钟网格")}</span>
           </label>
           <label className="checkbox">
             <input
@@ -749,11 +762,11 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
               checked={project.display.showMetricScale}
               onChange={(e) => toggleDisplay('showMetricScale', e.target.checked)}
             />
-            <span>显示情绪指标刻度</span>
+            <span>{tr("显示情绪指标刻度")}</span>
           </label>
         </div>
         <p className="field-hint">
-          分钟网格：每 1 分钟一条灰色虚线；情绪指标刻度：左侧 0–10 数值。开关与导出内容同步。
+          {tr("分钟网格：每 1 分钟一条灰色虚线；情绪指标刻度：左侧 0–10 数值。开关与导出内容同步。")}
         </p>
       </div>
     </section>
@@ -784,7 +797,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
     if (index === 0) return false;
     const ms = parseTime(raw);
     if (ms === null) {
-      notify('时间格式无效，例如 0\'43"', 'error');
+      notify(tr("时间格式无效，例如 0'43\""), 'error');
       return false;
     }
     edit.live((cur) => moveBeatBoundary(cur, index, ms));
@@ -794,7 +807,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
   function commitEnd(raw: string): boolean {
     const ms = parseTime(raw);
     if (ms === null) {
-      notify('时间格式无效，例如 0\'43"', 'error');
+      notify(tr("时间格式无效，例如 0'43\""), 'error');
       return false;
     }
     if (index < total - 1) {
@@ -806,7 +819,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
       edit.live(() => next);
       return true;
     } catch (err) {
-      notify(err instanceof Error ? err.message : '修改结束时间失败', 'error');
+      notify(err instanceof Error ? err.message : tr("修改结束时间失败"), 'error');
       return false;
     }
   }
@@ -814,15 +827,15 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
   function commitDuration(raw: string): boolean {
     const ms = parseTime(raw);
     if (ms === null) {
-      notify('持续时间格式无效，例如 0\'27"', 'error');
+      notify(tr("持续时间格式无效，例如 0'27\""), 'error');
       return false;
     }
     const minDuration = minBeatDuration(beat);
     if (ms < minDuration) {
       notify(
         beat.kind === 'undecided'
-          ? '持续时间过短：待定区间最短为 0 秒'
-          : '持续时间过短：每个区间至少 0.25 秒',
+          ? tr("持续时间过短：待定区间最短为 0 秒")
+          : tr("持续时间过短：每个区间至少 0.25 秒"),
         'error',
       );
       return false;
@@ -832,8 +845,8 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
       if (targetEnd > nextBeat.endMs - minBeatDuration(nextBeat)) {
         notify(
           nextBeat.kind === 'undecided'
-            ? '持续时间过长：下一待定区间最短为 0 秒'
-            : '持续时间过长：下一区间至少需要保留 0.25 秒',
+            ? tr("持续时间过长：下一待定区间最短为 0 秒")
+            : tr("持续时间过长：下一区间至少需要保留 0.25 秒"),
           'error',
         );
         return false;
@@ -846,7 +859,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
       edit.live(() => next);
       return true;
     } catch (err) {
-      notify(err instanceof Error ? err.message : '修改持续时间失败', 'error');
+      notify(err instanceof Error ? err.message : tr("修改持续时间失败"), 'error');
       return false;
     }
   }
@@ -921,11 +934,11 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
   function addCustomEnemy() {
     const name = newEnemy.trim();
     if (!name) {
-      notify('请输入敌人标签名称', 'error');
+      notify(tr("请输入敌人标签名称"), 'error');
       return;
     }
     if (hasEnemy(name)) {
-      notify('同一区间内已存在同名敌人标签', 'error');
+      notify(tr("同一区间内已存在同名敌人标签"), 'error');
       return;
     }
     onEdit((cur) => addEnemyPreset(addEnemyTag(cur, beat.id, name), name));
@@ -944,11 +957,11 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
   function commitEnemyName(tagId: string, raw: string): boolean {
     const name = raw.trim();
     if (!name) {
-      notify('敌人标签名称不能为空', 'error');
+      notify(tr("敌人标签名称不能为空"), 'error');
       return false;
     }
     if (beat.enemies.some((tag) => tag.id !== tagId && tag.name.toLowerCase() === name.toLowerCase())) {
-      notify('同一区间内已存在同名敌人标签', 'error');
+      notify(tr("同一区间内已存在同名敌人标签"), 'error');
       return false;
     }
     edit.live((cur) => updateEnemyTag(cur, beat.id, tagId, { name }));
@@ -963,7 +976,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
     }
     const value = Number(trimmed);
     if (!Number.isFinite(value) || !Number.isInteger(value) || value < 1) {
-      notify('数量必须是大于 0 的整数', 'error');
+      notify(tr("数量必须是大于 0 的整数"), 'error');
       return false;
     }
     edit.live((cur) => updateEnemyTag(cur, beat.id, tagId, { count: value >= 2 ? value : undefined }));
@@ -976,8 +989,8 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
     if (!result) {
       notify(
         beat.kind === 'undecided'
-          ? '区间太短，无法在中点拆分（每段至少 1 毫秒）'
-          : '区间太短，无法在中点拆分（每段至少 0.25 秒）',
+          ? tr("区间太短，无法在中点拆分（每段至少 1 毫秒）")
+          : tr("区间太短，无法在中点拆分（每段至少 0.25 秒）"),
         'error',
       );
       return;
@@ -1012,9 +1025,9 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
   }
 
   return (
-    <section className={`insp-card${collapsed ? ' is-collapsed' : ''}`} aria-label="区间属性">
+    <section className={`insp-card${collapsed ? ' is-collapsed' : ''}`} aria-label={tr("区间属性")}>
       <div className="insp-card-head">
-        <h3>{KIND_LABELS[beat.kind]}</h3>
+              <h3>{tr(KIND_LABELS[beat.kind])}</h3>
         <div className="insp-card-head-actions">
           <button
             type="button"
@@ -1022,13 +1035,13 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
             onClick={handleToggleLock}
             disabled={beat.kind === 'undecided'}
             aria-pressed={locked}
-            aria-label={locked ? '解锁区间' : '锁定区间'}
+            aria-label={locked ? tr("解锁区间") : tr("锁定区间")}
             title={
               beat.kind === 'undecided'
-                ? '待定区间不能锁定'
+                ? tr("待定区间不能锁定")
                 : locked
-                  ? '解锁后恢复编辑'
-                  : '锁定后区间内容不可编辑，可拖动画布中的区间整体平移'
+                  ? tr("解锁后恢复编辑")
+                  : tr("锁定后区间内容不可编辑，可拖动画布中的区间整体平移")
             }
           >
             <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
@@ -1038,7 +1051,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
                 strokeLinecap="round"
               />
             </svg>
-            <span>{locked ? '解锁' : '锁定'}</span>
+            <span>{locked ? tr("解锁") : tr("锁定")}</span>
           </button>
           <span className="chip-index">
             BEAT {index + 1} / {total}
@@ -1046,119 +1059,119 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
           <CollapseButton
             collapsed={collapsed}
             onToggle={() => setCollapsed((value) => !value)}
-            label="区间属性"
+            label={tr("区间属性")}
           />
         </div>
       </div>
 
       {locked ? (
         <p className="lock-banner" role="status">
-          已锁定：区间内容不可编辑；拖动画布中的区间主体可整体平移，长度保持不变。拖动末尾锁定区间向右时，总时长自动延长并在其前方补出待定区间。
+          {tr("已锁定：区间内容不可编辑；拖动画布中的区间主体可整体平移，长度保持不变。拖动末尾锁定区间向右时，总时长自动延长并在其前方补出待定区间。")}
         </p>
       ) : null}
 
       <fieldset className="insp-lockable" disabled={locked}>
       {beat.kind === 'undecided' ? null : (
         <label className="field">
-          <span className="field-label">区间标签</span>
+          <span className="field-label">{tr("区间标签")}</span>
           <DraftInput
             value={beat.label}
             onCommit={commitLabel}
             onBegin={() => edit.begin()}
             onEnd={() => edit.end()}
-            ariaLabel="区间标签"
-            placeholder="如 RIDE / PLATFORMING / BOSS ARENA"
+            ariaLabel={tr("区间标签")}
+            placeholder={tr("如 RIDE / PLATFORMING / BOSS ARENA")}
             maxLength={40}
           />
         </label>
       )}
 
       <p className="field-hint">
-        起止时间与相邻分段共用边界，修改会联动相邻分段；持续时间可直接输入（如 0'27"；纯数字按分钟解析，27'' 表示 27 秒）。
+        {tr("起止时间与相邻分段共用边界，修改会联动相邻分段；持续时间可直接输入（如 0'27\"；纯数字按分钟解析，27'' 表示 27 秒）。")}
       </p>
 
       <div className="field-grid">
         <label className="field">
-          <span className="field-label">开始时间</span>
+          <span className="field-label">{tr("开始时间")}</span>
           <DraftInput
             value={formatTime(beat.startMs)}
             onCommit={commitStart}
             onBegin={() => edit.begin()}
             onEnd={() => edit.end()}
-            ariaLabel="区间开始时间"
+            ariaLabel={tr("区间开始时间")}
             inputMode="text"
             selectOnFocus
             disabled={index === 0}
-            title={index === 0 ? '第一段固定从 0\'00" 开始' : '修改后会自动调整前一段的结束时间'}
+            title={index === 0 ? tr("第一段固定从 0'00\" 开始") : tr("修改后会自动调整前一段的结束时间")}
           />
         </label>
         <label className="field">
-          <span className="field-label">结束时间</span>
+          <span className="field-label">{tr("结束时间")}</span>
           <DraftInput
             value={formatTime(beat.endMs)}
             onCommit={commitEnd}
             onBegin={() => edit.begin()}
             onEnd={() => edit.end()}
-            ariaLabel="区间结束时间"
+            ariaLabel={tr("区间结束时间")}
             inputMode="text"
             selectOnFocus
             title={
               index < total - 1
-                ? '修改后会自动调整后一段的开始时间'
-                : '最后一段的结束时间等于总时长；修改会只延长或缩短最后一段'
+                ? tr("修改后会自动调整后一段的开始时间")
+                : tr("最后一段的结束时间等于总时长；修改会只延长或缩短最后一段")
             }
           />
         </label>
       </div>
 
       <div className="duration-field">
-        <span className="field-label">持续时间</span>
+        <span className="field-label">{tr("持续时间")}</span>
         <DraftInput
           value={formatTime(beat.endMs - beat.startMs)}
           onCommit={commitDuration}
           onBegin={() => edit.begin()}
           onEnd={() => edit.end()}
-          ariaLabel="区间持续时间"
+          ariaLabel={tr("区间持续时间")}
           className="duration-input"
           inputMode="text"
           selectOnFocus
           title={
             index < total - 1
               ? nextBeat?.kind === 'undecided'
-                ? '输入本区间持续时间（如 0\'27"）；修改会移动结束边界，下一待定区间可被压缩到 0 秒并自动移除'
-                : '输入本区间持续时间（如 0\'27"）；修改会移动结束边界，下一区间至少保留 0.25 秒'
-              : '输入本区间持续时间（如 0\'18"）；最后一段会同步改变总时长'
+                ? tr("输入本区间持续时间（如 0'27\"）；修改会移动结束边界，下一待定区间可被压缩到 0 秒并自动移除")
+                : tr("输入本区间持续时间（如 0'27\"）；修改会移动结束边界，下一区间至少保留 0.25 秒")
+              : tr("输入本区间持续时间（如 0'18\"）；最后一段会同步改变总时长")
           }
         />
       </div>
 
       <div className="field-grid">
         <label className="field">
-          <span className="field-label">类型</span>
+          <span className="field-label">{tr("类型")}</span>
           <select
             className="field-input"
             value={beat.kind}
             onChange={(e) => setKind(e.target.value as BeatKind)}
-            aria-label="区间类型"
+            aria-label={tr("区间类型")}
           >
-            <option value="traversal">移动区间</option>
-            <option value="combat">战斗区间</option>
-            <option value="custom">自定义区间</option>
-            <option value="undecided">待定区间</option>
+            <option value="traversal">{tr("移动区间")}</option>
+            <option value="combat">{tr("战斗区间")}</option>
+            <option value="custom">{tr("自定义区间")}</option>
+            <option value="undecided">{tr("待定区间")}</option>
           </select>
         </label>
         {beat.kind === 'undecided' ? null : (
           <label className="field">
-            <span className="field-label">标签方向</span>
+            <span className="field-label">{tr("标签方向")}</span>
             <select
               className="field-input"
               value={beat.labelLayout}
               onChange={(e) => setLabelLayout(e.target.value as LabelLayout)}
-              aria-label="标签方向"
+              aria-label={tr("标签方向")}
             >
-              <option value="auto">自动</option>
-              <option value="horizontal">水平</option>
-              <option value="vertical">竖排</option>
+              <option value="auto">{tr("自动")}</option>
+              <option value="horizontal">{tr("水平")}</option>
+              <option value="vertical">{tr("竖排")}</option>
             </select>
           </label>
         )}
@@ -1166,12 +1179,12 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
 
       {beat.kind === 'undecided' ? (
         <p className="field-hint undecided-hint">
-          待定区间使用斜线占位样式，可先填写时间与备注，记下后续构想；确定后请在「类型」中改为移动、战斗或自定义区间。
+          {tr("待定区间使用斜线占位样式，可先填写时间与备注，记下后续构想；确定后请在「类型」中改为移动、战斗或自定义区间。")}
         </p>
       ) : (
         <>
           <ColorField
-            label="填充颜色"
+            label={tr("填充颜色")}
             value={effectiveColor}
             presets={BEAT_PRESETS}
             allowDefault
@@ -1183,7 +1196,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
             onLiveEnd={() => edit.end()}
           />
           {beat.kind === 'combat' && beat.color === undefined ? (
-            <p className="field-hint">切换类型会恢复该类型的默认颜色。</p>
+            <p className="field-hint">{tr("切换类型会恢复该类型的默认颜色。")}</p>
           ) : null}
         </>
       )}
@@ -1191,9 +1204,9 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
       {beat.kind === 'undecided' ? null : (
         <>
           <div className="field">
-            <span className="field-label">敌人标签</span>
+            <span className="field-label">{tr("敌人标签")}</span>
             {beat.enemies.length === 0 ? (
-              <p className="empty-text">还没有敌人标签。点击预设或输入自定义名称添加。</p>
+              <p className="empty-text">{tr("还没有敌人标签。点击预设或输入自定义名称添加。")}</p>
             ) : (
               <ul className="enemy-list">
                 {beat.enemies.map((tag, tagIndex) => (
@@ -1203,7 +1216,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
                       onCommit={(raw) => commitEnemyName(tag.id, raw)}
                       onBegin={() => edit.begin()}
                       onEnd={() => edit.end()}
-                      ariaLabel={`敌人标签名称 ${tag.name}`}
+                      ariaLabel={tr("敌人标签名称 {name}", { name: tag.name })}
                       className="enemy-name-input"
                       maxLength={24}
                       selectOnFocus
@@ -1216,7 +1229,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
                       onCommit={(raw) => commitEnemyCount(tag.id, raw)}
                       onBegin={() => edit.begin()}
                       onEnd={() => edit.end()}
-                      ariaLabel={`${tag.name} 的数量，留空表示 1`}
+                      ariaLabel={tr("{name} 的数量，留空表示 1", { name: tag.name })}
                       className="enemy-count-input"
                       placeholder="1"
                       inputMode="numeric"
@@ -1228,8 +1241,8 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
                       className="icon-btn"
                       disabled={tagIndex === 0}
                       onClick={() => onEdit((cur) => moveEnemyTag(cur, beat.id, tag.id, -1))}
-                      aria-label={`上移 ${tag.name}`}
-                      title="上移"
+                      aria-label={tr("上移 {name}", { name: tag.name })}
+                      title={tr("上移")}
                     >
                       ↑
                     </button>
@@ -1238,8 +1251,8 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
                       className="icon-btn"
                       disabled={tagIndex === beat.enemies.length - 1}
                       onClick={() => onEdit((cur) => moveEnemyTag(cur, beat.id, tag.id, 1))}
-                      aria-label={`下移 ${tag.name}`}
-                      title="下移"
+                      aria-label={tr("下移 {name}", { name: tag.name })}
+                      title={tr("下移")}
                     >
                       ↓
                     </button>
@@ -1247,8 +1260,8 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
                       type="button"
                       className="icon-btn danger"
                       onClick={() => onEdit((cur) => removeEnemyTag(cur, beat.id, tag.id))}
-                      aria-label={`移除 ${tag.name}`}
-                      title="移除"
+                      aria-label={tr("移除 {name}", { name: tag.name })}
+                      title={tr("移除")}
                     >
                       ×
                     </button>
@@ -1259,10 +1272,10 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
           </div>
 
           <div className="field">
-            <span className="field-label">添加敌人</span>
+            <span className="field-label">{tr("添加敌人")}</span>
             <div className="preset-row">
               {project.enemyPresets.length === 0 ? (
-                <span className="preset-empty">预设库为空，添加敌人时会自动收集到这里。</span>
+                <span className="preset-empty">{tr("预设库为空，添加敌人时会自动收集到这里。")}</span>
               ) : (
                 project.enemyPresets.map((name) => (
                   <span key={name} className="enemy-preset">
@@ -1271,7 +1284,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
                       className="btn btn-small btn-preset"
                       disabled={hasEnemy(name)}
                       onClick={() => addPresetEnemy(name)}
-                      title={hasEnemy(name) ? '已添加' : `添加 ${name}`}
+                      title={hasEnemy(name) ? tr("已添加") : tr("添加 {name}", { name })}
                     >
                       {name}
                     </button>
@@ -1279,8 +1292,8 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
                       type="button"
                       className="enemy-preset-delete"
                       onClick={() => removePresetEnemy(name)}
-                      aria-label={`删除预设 ${name}`}
-                      title={`从预设库删除 ${name}`}
+                      aria-label={tr("删除预设 {name}", { name })}
+                      title={tr("从预设库删除 {name}", { name })}
                     >
                       <svg
                         className="enemy-preset-delete-icon"
@@ -1315,17 +1328,17 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
                     addCustomEnemy();
                   }
                 }}
-                placeholder="自定义标签…"
-                aria-label="自定义敌人标签名称"
+                placeholder={tr("自定义标签…")}
+                aria-label={tr("自定义敌人标签名称")}
                 maxLength={ENEMY_NAME_MAX_LENGTH}
                 autoComplete="off"
               />
               <button type="button" className="btn btn-small" onClick={addCustomEnemy}>
-                添加
+                {tr("添加")}
               </button>
             </div>
             <p className="field-hint">
-              每个战斗 Beat 下方会显示一张敌人卡片：左列名称、右列数量（统一为 ×N，数量为 1 时也显示 ×1）。自定义添加的敌人会收入预设库，预设右上角的 × 只删除预设。
+              {tr("每个战斗 Beat 下方会显示一张敌人卡片：左列名称、右列数量（统一为 ×N，数量为 1 时也显示 ×1）。自定义添加的敌人会收入预设库，预设右上角的 × 只删除预设。")}
             </p>
           </div>
 
@@ -1333,14 +1346,14 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
       )}
 
       <label className="field">
-        <span className="field-label">备注</span>
+        <span className="field-label">{tr("备注")}</span>
         <DraftInput
           value={beat.note ?? ''}
           onCommit={commitNote}
           onBegin={() => edit.begin()}
           onEnd={() => edit.end()}
-          ariaLabel="区间备注"
-          placeholder="可选的设计备注，不会显示在导出图中"
+          ariaLabel={tr("区间备注")}
+          placeholder={tr("可选的设计备注，不会显示在导出图中")}
           multiline
           rows={2}
           maxLength={240}
@@ -1348,38 +1361,38 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
       </label>
 
       <div className="action-row">
-        <button type="button" className="btn btn-small" onClick={handleSplit} title="在中点拆分（快捷键 S）">
-          拆分
+        <button type="button" className="btn btn-small" onClick={handleSplit} title={tr("在中点拆分（快捷键 S）")}>
+          {tr("拆分")}
         </button>
         <button
           type="button"
           className="btn btn-small"
           onClick={handleMergeLeft}
           disabled={index === 0}
-          title="并入左侧相邻区间"
+          title={tr("并入左侧相邻区间")}
         >
-          并入左侧
+          {tr("并入左侧")}
         </button>
         <button
           type="button"
           className="btn btn-small"
           onClick={handleMergeRight}
           disabled={index >= total - 1}
-          title="并入右侧相邻区间"
+          title={tr("并入右侧相邻区间")}
         >
-          并入右侧
+          {tr("并入右侧")}
         </button>
         <button
           type="button"
           className="btn btn-small btn-danger"
           onClick={handleDelete}
-          title="清空内容并设为待定区间；相邻待定区间会自动合并（快捷键 Delete）"
+          title={tr("清空内容并设为待定区间；相邻待定区间会自动合并（快捷键 Delete）")}
         >
-          删除
+          {tr("删除")}
         </button>
       </div>
       <p className="field-hint">
-        拆分会在时间中点新建一个分段，右侧留空；删除会保留时间边界并把该区间清空为待定区间，相邻的待定区间会自动合并。这些操作都可以撤销。
+        {tr("拆分会在时间中点新建一个分段，右侧留空；删除会保留时间边界并把该区间清空为待定区间，相邻的待定区间会自动合并。这些操作都可以撤销。")}
       </p>
       </fieldset>
     </section>
@@ -1409,7 +1422,7 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
     if (index === 0) return false;
     const ms = parseTime(raw);
     if (ms === null) {
-      notify('时间格式无效，例如 1\'03"', 'error');
+      notify(tr("时间格式无效，例如 1'03\""), 'error');
       return false;
     }
     edit.live((cur) => moveEnvBoundary(cur, index, ms));
@@ -1419,7 +1432,7 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
   function commitEnd(raw: string): boolean {
     const ms = parseTime(raw);
     if (ms === null) {
-      notify('时间格式无效，例如 1\'03"', 'error');
+      notify(tr("时间格式无效，例如 1'03\""), 'error');
       return false;
     }
     if (index < total - 1) {
@@ -1431,7 +1444,7 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
       edit.live(() => next);
       return true;
     } catch (err) {
-      notify(err instanceof Error ? err.message : '修改结束时间失败', 'error');
+      notify(err instanceof Error ? err.message : tr("修改结束时间失败"), 'error');
       return false;
     }
   }
@@ -1439,18 +1452,18 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
   function commitDuration(raw: string): boolean {
     const ms = parseTime(raw);
     if (ms === null) {
-      notify('持续时间格式无效，例如 0\'49"', 'error');
+      notify(tr("持续时间格式无效，例如 0'49\""), 'error');
       return false;
     }
     if (ms < MIN_ENV_MS) {
-      notify('持续时间过短：每个环境段至少 0.25 秒', 'error');
+      notify(tr("持续时间过短：每个环境段至少 0.25 秒"), 'error');
       return false;
     }
     const targetEnd = env.startMs + ms;
     if (index < total - 1) {
       const nextEnv = project.environments[index + 1];
       if (targetEnd > nextEnv.endMs - MIN_ENV_MS) {
-        notify('持续时间过长：下一环境段至少需要保留 0.25 秒', 'error');
+        notify(tr("持续时间过长：下一环境段至少需要保留 0.25 秒"), 'error');
         return false;
       }
       edit.live((cur) => moveEnvBoundary(cur, index + 1, targetEnd));
@@ -1461,7 +1474,7 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
       edit.live(() => next);
       return true;
     } catch (err) {
-      notify(err instanceof Error ? err.message : '修改持续时间失败', 'error');
+      notify(err instanceof Error ? err.message : tr("修改持续时间失败"), 'error');
       return false;
     }
   }
@@ -1507,7 +1520,7 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
     const at = Math.round((env.startMs + env.endMs) / 2);
     const result = splitEnv(project, env.id, at);
     if (!result) {
-      notify('环境段太短，无法在中点拆分（每段至少 0.25 秒）', 'error');
+      notify(tr("环境段太短，无法在中点拆分（每段至少 0.25 秒）"), 'error');
       return;
     }
     onEdit(() => result.project);
@@ -1540,9 +1553,9 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
   }
 
   return (
-    <section className={`insp-card${collapsed ? ' is-collapsed' : ''}`} aria-label="环境段属性">
+    <section className={`insp-card${collapsed ? ' is-collapsed' : ''}`} aria-label={tr("环境段属性")}>
       <div className="insp-card-head">
-        <h3>{env.kind === 'undecided' ? '待定区间' : '环境带'}</h3>
+        <h3>{env.kind === 'undecided' ? tr("待定区间") : tr("环境带")}</h3>
         <div className="insp-card-head-actions">
           <span className="chip-index">
             ENV {index + 1} / {total}
@@ -1550,100 +1563,100 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
           <CollapseButton
             collapsed={collapsed}
             onToggle={() => setCollapsed((value) => !value)}
-            label="环境段属性"
+            label={tr("环境段属性")}
           />
         </div>
       </div>
       <p className="field-hint">
-        环境带独立于 BEAT 分段：环境边界不必与 BEAT 边界对齐。起止时间与相邻环境段共用边界，蓝色短虚线会标出边界在下方 Beat 区间上的对齐位置；持续时间可直接输入（如 0'49"；纯数字按分钟解析，49'' 表示 49 秒）。
+        {tr("环境带独立于 BEAT 分段：环境边界不必与 BEAT 边界对齐。起止时间与相邻环境段共用边界，蓝色短虚线会标出边界在下方 Beat 区间上的对齐位置；持续时间可直接输入（如 0'49\"；纯数字按分钟解析，49'' 表示 49 秒）。")}
       </p>
 
       <div className="field-grid">
         <label className="field">
-          <span className="field-label">开始时间</span>
+          <span className="field-label">{tr("开始时间")}</span>
           <DraftInput
             value={formatTime(env.startMs)}
             onCommit={commitStart}
             onBegin={() => edit.begin()}
             onEnd={() => edit.end()}
-            ariaLabel="环境段开始时间"
+            ariaLabel={tr("环境段开始时间")}
             inputMode="text"
             selectOnFocus
             disabled={index === 0}
-            title={index === 0 ? '第一段固定从 0\'00" 开始' : '修改后会自动调整前一段的结束时间'}
+            title={index === 0 ? tr("第一段固定从 0'00\" 开始") : tr("修改后会自动调整前一段的结束时间")}
           />
         </label>
         <label className="field">
-          <span className="field-label">结束时间</span>
+          <span className="field-label">{tr("结束时间")}</span>
           <DraftInput
             value={formatTime(env.endMs)}
             onCommit={commitEnd}
             onBegin={() => edit.begin()}
             onEnd={() => edit.end()}
-            ariaLabel="环境段结束时间"
+            ariaLabel={tr("环境段结束时间")}
             inputMode="text"
             selectOnFocus
             title={
               index < total - 1
-                ? '修改后会自动调整后一段的开始时间'
-                : '最后一段的结束时间等于总时长；修改会只延长或缩短最后一段'
+                ? tr("修改后会自动调整后一段的开始时间")
+                : tr("最后一段的结束时间等于总时长；修改会只延长或缩短最后一段")
             }
           />
         </label>
       </div>
 
       <div className="duration-field">
-        <span className="field-label">持续时间</span>
+        <span className="field-label">{tr("持续时间")}</span>
         <DraftInput
           value={formatTime(env.endMs - env.startMs)}
           onCommit={commitDuration}
           onBegin={() => edit.begin()}
           onEnd={() => edit.end()}
-          ariaLabel="环境段持续时间"
+          ariaLabel={tr("环境段持续时间")}
           inputMode="text"
           className="duration-input"
           selectOnFocus
           title={
             index < total - 1
-              ? '输入后保持开始时间不变，并自动调整下一环境段的开始时间'
-              : '输入后保持开始时间不变，并自动调整总时长与最后一段 Beat'
+              ? tr("输入后保持开始时间不变，并自动调整下一环境段的开始时间")
+              : tr("输入后保持开始时间不变，并自动调整总时长与最后一段 Beat")
           }
         />
       </div>
 
       <label className="field">
-        <span className="field-label">类型</span>
+        <span className="field-label">{tr("类型")}</span>
         <select
           className="field-input"
           value={env.kind}
           onChange={(e) => setKind(e.target.value as EnvKind)}
-          aria-label="环境段类型"
+          aria-label={tr("环境段类型")}
         >
-          <option value="environment">环境段</option>
-          <option value="undecided">待定区间</option>
+          <option value="environment">{tr("环境段")}</option>
+          <option value="undecided">{tr("待定区间")}</option>
         </select>
       </label>
 
       <label className="field">
-        <span className="field-label">环境名称</span>
+        <span className="field-label">{tr("环境名称")}</span>
         <DraftInput
           value={env.label}
           onCommit={commitLabel}
           onBegin={() => edit.begin()}
           onEnd={() => edit.end()}
-          ariaLabel="环境名称"
-          placeholder="如 OUTDOOR / CAVE"
+          ariaLabel={tr("环境名称")}
+          placeholder={tr("如 OUTDOOR / CAVE")}
           maxLength={24}
         />
       </label>
 
       {env.kind === 'undecided' ? (
         <p className="field-hint undecided-hint">
-          待定区间使用斜线占位样式，可先填写时间、环境名称与备注，记下后续构想；确定后请在「类型」中改为环境段。
+          {tr("待定区间使用斜线占位样式，可先填写时间、环境名称与备注，记下后续构想；确定后请在「类型」中改为环境段。")}
         </p>
       ) : (
         <ColorField
-          label="环境颜色"
+          label={tr("环境颜色")}
           value={envFill(env)}
           presets={ENV_PRESETS}
           onPick={setEnvColor}
@@ -1654,14 +1667,14 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
       )}
 
       <label className="field">
-        <span className="field-label">备注</span>
+        <span className="field-label">{tr("备注")}</span>
         <DraftInput
           value={env.note ?? ''}
           onCommit={commitNote}
           onBegin={() => edit.begin()}
           onEnd={() => edit.end()}
-          ariaLabel="环境段备注"
-          placeholder="可选的设计备注，不会显示在导出图中"
+          ariaLabel={tr("环境段备注")}
+          placeholder={tr("可选的设计备注，不会显示在导出图中")}
           multiline
           rows={2}
           maxLength={240}
@@ -1669,38 +1682,38 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
       </label>
 
       <div className="action-row">
-        <button type="button" className="btn btn-small" onClick={handleSplit} title="在中点拆成两个环境段">
-          拆分
+        <button type="button" className="btn btn-small" onClick={handleSplit} title={tr("在中点拆成两个环境段")}>
+          {tr("拆分")}
         </button>
         <button
           type="button"
           className="btn btn-small"
           onClick={handleMergeLeft}
           disabled={index === 0}
-          title="并入左侧相邻环境段"
+          title={tr("并入左侧相邻环境段")}
         >
-          并入左侧
+          {tr("并入左侧")}
         </button>
         <button
           type="button"
           className="btn btn-small"
           onClick={handleMergeRight}
           disabled={index >= total - 1}
-          title="并入右侧相邻环境段"
+          title={tr("并入右侧相邻环境段")}
         >
-          并入右侧
+          {tr("并入右侧")}
         </button>
         <button
           type="button"
           className="btn btn-small btn-danger"
           onClick={handleDelete}
-          title="清空内容并设为待定区间；相邻待定区间会自动合并（快捷键 Delete）"
+          title={tr("清空内容并设为待定区间；相邻待定区间会自动合并（快捷键 Delete）")}
         >
-          删除
+          {tr("删除")}
         </button>
       </div>
       <p className="field-hint">
-        拆分会在时间中点新建一个环境段；删除会保留时间边界并把该环境段清空为待定区间，相邻的待定区间会自动合并。这些操作都可以撤销。
+        {tr("拆分会在时间中点新建一个环境段；删除会保留时间边界并把该环境段清空为待定区间，相邻的待定区间会自动合并。这些操作都可以撤销。")}
       </p>
     </section>
   );
@@ -1713,7 +1726,7 @@ interface PointSectionProps extends BaseProps {
 }
 
 function PointSection({ project, point, index, total, edit, onEdit, onSelect, notify }: PointSectionProps) {
-  const metricLabel = project.tension.label;
+  const metricLabel = displayMetricLabel(getActiveLanguage(), project.tension.label);
   const pointLocked = isPointLocked(project, point);
   const [collapsed, setCollapsed] = useState(false);
   const pair = boundaryBeatsAt(project, point.t);
@@ -1721,14 +1734,22 @@ function PointSection({ project, point, index, total, edit, onEdit, onSelect, no
   const ownerBeat = ownerBeatForPoint(project, point);
   const ownerIndex = ownerBeat ? project.beats.findIndex((beat) => beat.id === ownerBeat.id) : -1;
   const ownerLabel = ownerBeat
-    ? `BEAT ${ownerIndex + 1} · ${KIND_LABELS[ownerBeat.kind]}${ownerBeat.locked ? '（已锁定）' : ''}`
+    ? tr("BEAT {index} · {kind}{locked}", {
+        index: ownerIndex + 1,
+        kind: tr(KIND_LABELS[ownerBeat.kind]),
+        locked: ownerBeat.locked ? tr("（已锁定）") : '',
+      })
     : '—';
   const pairOptions =
     pair?.map((beat) => {
       const pairIndex = project.beats.findIndex((item) => item.id === beat.id);
       return {
         id: beat.id,
-        label: `BEAT ${pairIndex + 1} · ${KIND_LABELS[beat.kind]}${beat.locked ? '（已锁定）' : ''}`,
+      label: tr("BEAT {index} · {kind}{locked}", {
+        index: pairIndex + 1,
+        kind: tr(KIND_LABELS[beat.kind]),
+        locked: beat.locked ? tr("（已锁定）") : '',
+      }),
       };
     }) ?? [];
   const ownerChangeDisabled = pair?.some((beat) => beat.locked) ?? false;
@@ -1743,7 +1764,7 @@ function PointSection({ project, point, index, total, edit, onEdit, onSelect, no
   function commitTime(raw: string): boolean {
     const ms = parseTime(raw);
     if (ms === null) {
-      notify('时间格式无效，例如 1\'03"', 'error');
+      notify(tr("时间格式无效，例如 1'03\""), 'error');
       return false;
     }
     edit.live((cur) => {
@@ -1758,7 +1779,7 @@ function PointSection({ project, point, index, total, edit, onEdit, onSelect, no
     const trimmed = raw.trim();
     const value = Number(trimmed);
     if (trimmed === '' || !Number.isFinite(value) || value < 0 || value > TENSION_MAX) {
-      notify(`${metricLabel}需为 0–10 的数字`, 'error');
+      notify(tr("{metric}需为 0–10 的数字", { metric: metricLabel }), 'error');
       return false;
     }
     edit.live((cur) => {
@@ -1784,45 +1805,45 @@ function PointSection({ project, point, index, total, edit, onEdit, onSelect, no
   return (
     <section
       className={`insp-card${collapsed ? ' is-collapsed' : ''}`}
-      aria-label={`${metricLabel}控制点属性`}
+      aria-label={tr("{metric}控制点属性", { metric: metricLabel })}
     >
       <div className="insp-card-head">
-        <h3>{metricLabel}控制点</h3>
+        <h3>{metricLabel}{tr("控制点")}</h3>
         <div className="insp-card-head-actions">
           <span className="chip-index">
-            点 {index + 1} / {total}
+            {tr("点")} {index + 1} / {total}
           </span>
           <CollapseButton
             collapsed={collapsed}
             onToggle={() => setCollapsed((value) => !value)}
-            label={`${metricLabel}控制点属性`}
+            label={tr("{metric}控制点属性", { metric: metricLabel })}
           />
         </div>
       </div>
       <p className="field-hint">
-        曲线使用单调三次插值（PCHIP）：经过所有控制点，不会在两个点之间凭空过冲。纵轴为 0–10 的“{metricLabel}”，数值越高表示该情绪越强。
+        {tr("曲线使用单调三次插值（PCHIP）：经过所有控制点，不会在两个点之间凭空过冲。纵轴为 0–10 的“")}{metricLabel}{tr("”，数值越高表示该情绪越强。")}
       </p>
 
       {pointLocked ? (
         <p className="lock-banner" role="status">
-          该控制点归属于已锁定的 Beat，不能修改时间、{metricLabel}、事件，也不能删除。
+          {tr("该控制点归属于已锁定的 Beat，不能修改时间、")}{metricLabel}{tr("、事件，也不能删除。")}
         </p>
       ) : null}
 
       <fieldset className="insp-lockable" disabled={pointLocked}>
         <div className="field">
-          <span className="field-label">归属区间</span>
+          <span className="field-label">{tr("归属区间")}</span>
           {pair ? (
             <select
               className="field-input"
               value={ownerId ?? ''}
               onChange={(e) => commitOwner(e.target.value)}
-              aria-label="控制点归属区间"
+              aria-label={tr("控制点归属区间")}
               disabled={ownerChangeDisabled}
               title={
                 ownerChangeDisabled
-                  ? '相邻区间中存在已锁定区间，归属不可切换'
-                  : '控制点仅被归属区间锁定；改归属会让它跟随新的区间'
+                  ? tr("相邻区间中存在已锁定区间，归属不可切换")
+                  : tr("控制点仅被归属区间锁定；改归属会让它跟随新的区间")
               }
             >
               {pairOptions.map((option) => (
@@ -1838,20 +1859,20 @@ function PointSection({ project, point, index, total, edit, onEdit, onSelect, no
           )}
           <p className="field-hint">
             {pair
-              ? '边界控制点可手动归属左侧或右侧 Beat；默认优先归属已确定的 Beat，其次归属左侧。所在 Beat 锁定后该点会被冻结。'
-              : '只有处于两个 Beat 共享边界上的控制点才能切换归属；其余控制点归属所在时间段的 Beat。'}
+              ? tr("边界控制点可手动归属左侧或右侧 Beat；默认优先归属已确定的 Beat，其次归属左侧。所在 Beat 锁定后该点会被冻结。")
+              : tr("只有处于两个 Beat 共享边界上的控制点才能切换归属；其余控制点归属所在时间段的 Beat。")}
           </p>
         </div>
 
       <div className="field-grid">
         <label className="field">
-          <span className="field-label">时间</span>
+          <span className="field-label">{tr("时间")}</span>
           <DraftInput
             value={formatTime(point.t)}
             onCommit={commitTime}
             onBegin={() => edit.begin()}
             onEnd={() => edit.end()}
-            ariaLabel="控制点时间"
+            ariaLabel={tr("控制点时间")}
             inputMode="text"
             selectOnFocus
           />
@@ -1863,7 +1884,7 @@ function PointSection({ project, point, index, total, edit, onEdit, onSelect, no
             onCommit={commitValue}
             onBegin={() => edit.begin()}
             onEnd={() => edit.end()}
-            ariaLabel={`控制点${metricLabel}`}
+            ariaLabel={tr("控制点{metric}", { metric: metricLabel })}
             inputMode="decimal"
             selectOnFocus
           />
@@ -1871,25 +1892,25 @@ function PointSection({ project, point, index, total, edit, onEdit, onSelect, no
       </div>
 
       <label className="field">
-        <span className="field-label">发生的事件（可选）</span>
+        <span className="field-label">{tr("发生的事件（可选）")}</span>
         <DraftInput
           value={point.event ?? ''}
           onCommit={commitEvent}
           onBegin={() => edit.begin()}
           onEnd={() => edit.end()}
-          ariaLabel="控制点事件"
-          placeholder="如：首次遭遇精英敌人 / 取得关键道具"
+          ariaLabel={tr("控制点事件")}
+          placeholder={tr("如：首次遭遇精英敌人 / 取得关键道具")}
           maxLength={POINT_EVENT_MAX_LENGTH}
         />
       </label>
 
       <div className="action-row">
-        <button type="button" className="btn btn-small btn-danger" onClick={handleDelete} title="删除该控制点">
-          删除控制点
+        <button type="button" className="btn btn-small btn-danger" onClick={handleDelete} title={tr("删除该控制点")}>
+          {tr("删除控制点")}
         </button>
       </div>
       <p className="field-hint">
-        事件是可选的文字记录，随项目保存与导出，不参与图表绘制。直接双击曲线区的空白处或曲线上即可添加新控制点；拖动圆点可调整位置；按住 Alt 暂时关闭吸附。
+        {tr("事件是可选的文字记录，随项目保存与导出，不参与图表绘制。直接双击曲线区的空白处或曲线上即可添加新控制点；拖动圆点可调整位置；按住 Alt 暂时关闭吸附。")}
       </p>
       </fieldset>
     </section>
@@ -2001,11 +2022,11 @@ export function Inspector({ project, selection, edit, onEdit, onSelect, notify }
   }
 
   return (
-    <aside className="inspector" aria-label="属性面板">
+    <aside className="inspector" aria-label={tr("属性面板")}>
       <div className="inspector-head">
         <div className="inspector-title-row">
-          <h2>属性</h2>
-          <span className="inspector-sub">实时生效 · Ctrl+Z 撤销</span>
+          <h2>{tr("属性")}</h2>
+          <span className="inspector-sub">{tr("实时生效 · Ctrl+Z 撤销")}</span>
         </div>
         <div className="insp-search">
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
@@ -2016,8 +2037,8 @@ export function Inspector({ project, selection, edit, onEdit, onSelect, notify }
             type="search"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            aria-label="搜索属性"
-            placeholder="搜索属性…"
+            aria-label={tr("搜索属性")}
+            placeholder={tr("搜索属性…")}
             spellCheck={false}
           />
           {search ? (
@@ -2025,14 +2046,14 @@ export function Inspector({ project, selection, edit, onEdit, onSelect, notify }
               type="button"
               className="insp-search-clear"
               onClick={() => setSearch('')}
-              aria-label="清除属性搜索"
-              title="清除搜索"
+              aria-label={tr("清除属性搜索")}
+              title={tr("清除搜索")}
             >
               ×
             </button>
           ) : null}
         </div>
-        <div className="insp-tabs" role="tablist" aria-label="属性面板标签页">
+        <div className="insp-tabs" role="tablist" aria-label={tr("属性面板标签页")}>
           <button
             id="insp-tab-element"
             type="button"
@@ -2044,7 +2065,7 @@ export function Inspector({ project, selection, edit, onEdit, onSelect, notify }
             onClick={() => setTab('element')}
             onKeyDown={handleTabKeyDown}
           >
-            元素属性
+            {tr("元素属性")}
           </button>
           <button
             id="insp-tab-project"
@@ -2057,7 +2078,7 @@ export function Inspector({ project, selection, edit, onEdit, onSelect, notify }
             onClick={() => setTab('project')}
             onKeyDown={handleTabKeyDown}
           >
-            项目设置
+            {tr("项目设置")}
           </button>
         </div>
       </div>
@@ -2123,30 +2144,30 @@ export function Inspector({ project, selection, edit, onEdit, onSelect, notify }
           ) : null}
 
           {!selectedBeat && !selectedEnv && !selectedPoint ? (
-            <section className="insp-card insp-empty" aria-label="操作提示">
-              <h3>从画布开始设计</h3>
+            <section className="insp-card insp-empty" aria-label={tr("操作提示")}>
+              <h3>{tr("从画布开始设计")}</h3>
               <ul className="tips">
                 <li>
-                  <strong>选</strong>：点击 BEAT、环境带或曲线圆点。
+                  <strong>{tr("选")}</strong>{tr("：点击 BEAT、环境带或曲线圆点。")}
                 </li>
                 <li>
-                  <strong>拖</strong>：拖分段边界改时长，拖圆点改时间与{project.tension.label}。
+                  <strong>{tr("拖")}</strong>{tr("：拖分段边界改时长，拖圆点改时间与")}{displayMetricLabel(getActiveLanguage(), project.tension.label)}。
                 </li>
                 <li>
-                  <strong>加</strong>：在曲线区双击添加控制点；选中 BEAT 后按 <kbd>S</kbd> 在中点拆分。
+                  <strong>{tr("加")}</strong>{tr("：在曲线区双击添加控制点；选中 BEAT 后按")} <kbd>S</kbd> {tr("在中点拆分。")}
                 </li>
                 <li>
-                  <strong>吸附</strong>：靠近分段边界、其它控制点或网格时自动吸附，按住 <kbd>Alt</kbd> 临时关闭。
+                  <strong>{tr("吸附")}</strong>{tr("：靠近分段边界、其它控制点或网格时自动吸附，按住")} <kbd>Alt</kbd> {tr("临时关闭。")}
                 </li>
                 <li>
-                  <strong>修改</strong>：右侧面板可直接输入起止时间与数值；一次拖动或一次输入只占一步撤销。
+                  <strong>{tr("修改")}</strong>{tr("：右侧面板可直接输入起止时间与数值；一次拖动或一次输入只占一步撤销。")}
                 </li>
               </ul>
             </section>
           ) : null}
         </div>
         <p className="insp-no-results" role="status" hidden={!noMatches}>
-          没有匹配的属性。
+          {tr("没有匹配的属性。")}
         </p>
       </div>
     </aside>

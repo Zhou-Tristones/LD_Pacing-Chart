@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatTime } from '../format';
+import { displayMetricLabel, translate, type Language, type Translate } from '../i18n';
 import { beatFill, envFill } from '../layout';
 import { isPointLocked } from '../ownership';
 import { formatTensionValue } from '../tension';
@@ -9,6 +10,7 @@ interface OutlinerProps {
   project: Project;
   selection: Selection;
   onSelect: (selection: Selection) => void;
+  language?: Language;
 }
 
 const BEAT_KIND_LABELS: Record<BeatKind, string> = {
@@ -27,10 +29,12 @@ function matches(query: string, values: Array<string | number | undefined>): boo
  * UE5-inspired outliner: one compact, searchable tree for environments, beats and control
  * points. Selection is shared with the canvas and the details panel.
  */
-export function Outliner({ project, selection, onSelect }: OutlinerProps) {
+export function Outliner({ project, selection, onSelect, language = 'zh' }: OutlinerProps) {
   const [query, setQuery] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
   const normalized = query.trim().toLowerCase();
+  const t: Translate = (key, vars) => translate(language, key, vars);
+  const beatKindLabel = (kind: BeatKind) => t(BEAT_KIND_LABELS[kind]);
 
   const environments = useMemo(
     () =>
@@ -38,14 +42,14 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
         .map((env, index) => ({ env, index }))
         .filter(({ env, index }) =>
           matches(normalized, [
-            `环境带 ENV ${index + 1}`,
-            env.kind === 'undecided' ? '待定区间' : '环境带',
+            t('环境带 ENV {i}', { i: index + 1 }),
+            env.kind === 'undecided' ? t('待定区间') : t('环境带'),
             env.label,
             formatTime(env.startMs),
             formatTime(env.endMs),
           ]),
         ),
-    [project.environments, normalized],
+    [project.environments, normalized, language],
   );
   const beats = useMemo(
     () =>
@@ -55,13 +59,14 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
           matches(normalized, [
             `BEAT ${index + 1}`,
             BEAT_KIND_LABELS[beat.kind],
+            beatKindLabel(beat.kind),
             beat.label,
-            beat.locked ? '已锁定 锁定' : '未锁定',
+            beat.locked ? `${t('已锁定')} ${t('锁定')}` : t('未锁定'),
             formatTime(beat.startMs),
             formatTime(beat.endMs),
           ]),
         ),
-    [project.beats, normalized],
+    [project.beats, normalized, language],
   );
   const points = useMemo(
     () =>
@@ -70,12 +75,13 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
         .filter(({ point, index }) =>
           matches(normalized, [
             `控制点 ${index + 1}`,
+            t('控制点 {i}', { i: index + 1 }),
             formatTime(point.t),
             formatTensionValue(point.v),
             point.event,
           ]),
         ),
-    [project.tension.points, normalized],
+    [project.tension.points, normalized, language],
   );
   const totalShown = environments.length + beats.length + points.length;
 
@@ -87,13 +93,13 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
   }, [selection, project]);
 
   return (
-    <aside className="outliner" aria-label="关卡大纲" ref={listRef}>
+    <aside className="outliner" aria-label={t('关卡大纲')} ref={listRef}>
       <div className="panel-head outliner-head">
         <div>
           <span className="panel-kicker">OUTLINER</span>
-          <h2>关卡大纲</h2>
+          <h2>{t('关卡大纲')}</h2>
         </div>
-        <span className="outliner-total" title="环境带、BEAT 与控制点总数">
+        <span className="outliner-total" title={t('环境带、BEAT 与控制点总数')}>
           {project.environments.length + project.beats.length + project.tension.points.length}
         </span>
       </div>
@@ -107,8 +113,8 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          aria-label="搜索大纲"
-          placeholder="搜索大纲…"
+          aria-label={t('搜索大纲')}
+          placeholder={t('搜索大纲…')}
           spellCheck={false}
         />
         {query ? (
@@ -116,8 +122,8 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
             type="button"
             className="outliner-search-clear"
             onClick={() => setQuery('')}
-            aria-label="清除大纲搜索"
-            title="清除搜索"
+            aria-label={t('清除大纲搜索')}
+            title={t('清除搜索')}
           >
             ×
           </button>
@@ -125,13 +131,13 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
       </div>
 
       <div className="outliner-scroll">
-        {totalShown === 0 ? <p className="outliner-empty">没有匹配的大纲项。</p> : null}
+        {totalShown === 0 ? <p className="outliner-empty">{t('没有匹配的大纲项。')}</p> : null}
 
         <details className="outliner-group" open>
           <summary>
             <span className="outliner-group-name">
               <span className="outliner-group-mark is-env" aria-hidden="true" />
-              环境带
+              {t('环境带')}
             </span>
             <span className="outliner-group-count">{environments.length}</span>
           </summary>
@@ -149,7 +155,7 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
                     data-outliner-selected={active ? 'true' : 'false'}
                     aria-pressed={active}
                     onClick={() => onSelect({ type: 'env', id: env.id })}
-                    title={`${env.label || '未命名'} · ${formatTime(env.startMs)} – ${formatTime(env.endMs)}`}
+                    title={`${env.label || t('未命名')} · ${formatTime(env.startMs)} – ${formatTime(env.endMs)}`}
                   >
                     <span
                       className={`outliner-swatch${undecided ? ' is-hatch' : ''}`}
@@ -159,8 +165,8 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
                     <span className="outliner-row-main">
                       <span className="outliner-row-title">
                         <span className="outliner-index">{String(index + 1).padStart(2, '0')}</span>
-                        <span className="outliner-row-name">{env.label || '未命名'}</span>
-                        {undecided ? <span className="outliner-badge">待定</span> : null}
+                        <span className="outliner-row-name">{env.label || t('未命名')}</span>
+                        {undecided ? <span className="outliner-badge">{t('待定')}</span> : null}
                       </span>
                       <span className="outliner-row-meta">
                         {formatTime(env.startMs)} – {formatTime(env.endMs)}
@@ -177,7 +183,7 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
           <summary>
             <span className="outliner-group-name">
               <span className="outliner-group-mark is-beat" aria-hidden="true" />
-              BEAT 区间
+              {t('BEAT 区间')}
             </span>
             <span className="outliner-group-count">{beats.length}</span>
           </summary>
@@ -185,6 +191,7 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
             {beats.map(({ beat, index }) => {
               const active = selection?.type === 'beat' && selection.id === beat.id;
               const undecided = beat.kind === 'undecided';
+              const hasLabel = Boolean(beat.label?.trim());
               return (
                 <li key={beat.id}>
                   <button
@@ -195,7 +202,7 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
                     data-outliner-selected={active ? 'true' : 'false'}
                     aria-pressed={active}
                     onClick={() => onSelect({ type: 'beat', id: beat.id })}
-                    title={`${beat.label || BEAT_KIND_LABELS[beat.kind]} · ${formatTime(beat.startMs)} – ${formatTime(beat.endMs)}`}
+                    title={`${beat.label || beatKindLabel(beat.kind)} · ${formatTime(beat.startMs)} – ${formatTime(beat.endMs)}`}
                   >
                     <span
                       className={`outliner-swatch${undecided ? ' is-hatch' : ''}`}
@@ -205,11 +212,11 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
                     <span className="outliner-row-main">
                       <span className="outliner-row-title">
                         <span className="outliner-index">{String(index + 1).padStart(2, '0')}</span>
-                        <span className="outliner-row-name">
-                          {beat.label || BEAT_KIND_LABELS[beat.kind]}
+                        <span className={`outliner-row-name${hasLabel ? ' is-labeled' : ''}`}>
+                          {beat.label || beatKindLabel(beat.kind)}
                         </span>
                         {beat.locked ? (
-                          <span className="outliner-lock" title="已锁定" aria-label="已锁定">
+                          <span className="outliner-lock" title={t('已锁定')} aria-label={t('已锁定')}>
                             <svg viewBox="0 0 16 16" width="11" height="11" fill="none" aria-hidden="true">
                               <rect x="3" y="7" width="10" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.5" />
                               <path d="M5 7V5a3 3 0 0 1 6 0v2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
@@ -232,7 +239,7 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
           <summary>
             <span className="outliner-group-name">
               <span className="outliner-group-mark is-point" aria-hidden="true" />
-              控制点
+              {t('控制点')}
             </span>
             <span className="outliner-group-count">{points.length}</span>
           </summary>
@@ -257,9 +264,9 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
                     <span className="outliner-row-main">
                       <span className="outliner-row-title">
                         <span className="outliner-index">{String(index + 1).padStart(2, '0')}</span>
-                        <span className="outliner-row-name">控制点</span>
+                        <span className="outliner-row-name">{t('控制点')}</span>
                         {isPointLocked(project, point) ? (
-                          <span className="outliner-lock" title="所属区间已锁定" aria-label="所属区间已锁定">
+                          <span className="outliner-lock" title={t('所属区间已锁定')} aria-label={t('所属区间已锁定')}>
                             <svg viewBox="0 0 16 16" width="11" height="11" fill="none" aria-hidden="true">
                               <rect x="3" y="7" width="10" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.5" />
                               <path d="M5 7V5a3 3 0 0 1 6 0v2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
@@ -268,7 +275,7 @@ export function Outliner({ project, selection, onSelect }: OutlinerProps) {
                         ) : null}
                       </span>
                       <span className="outliner-row-meta">
-                        {formatTime(point.t)} · {project.tension.label} {formatTensionValue(point.v)}
+                        {formatTime(point.t)} · {displayMetricLabel(language, project.tension.label)} {formatTensionValue(point.v)}
                       </span>
                     </span>
                   </button>

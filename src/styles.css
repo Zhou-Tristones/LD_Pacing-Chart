@@ -2420,6 +2420,11 @@ kbd {
   white-space: nowrap;
 }
 
+.outliner-row-name.is-labeled {
+  font-weight: 700;
+  color: var(--ink);
+}
+
 .outliner-row-meta {
   overflow: hidden;
   color: var(--muted);

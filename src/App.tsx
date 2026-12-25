@@ -17,6 +17,16 @@ import { clamp, formatTime, sanitizeFilename } from './format';
 import { formatTensionValue } from './tension';
 import { applyTheme, loadTheme, nextTheme, persistTheme, type Theme } from './theme';
 import {
+  applyLanguage,
+  displayMetricLabel,
+  loadLanguage,
+  persistLanguage,
+  setActiveLanguage,
+  translate,
+  type Language,
+  type Translate,
+} from './i18n';
+import {
   makeBlankProject,
   makeSampleProject,
   deleteBeat,
@@ -71,33 +81,54 @@ function loadInitialProject(): Project {
   return makeSampleProject();
 }
 
-function describeSelection(project: Project, selection: Selection): string {
-  if (!selection) return '点击分段、环境带或圆点进行编辑';
+function describeSelection(project: Project, selection: Selection, language: Language): string {
+  const t: Translate = (key, vars) => translate(language, key, vars);
+  if (!selection) return t('点击分段、环境带或圆点进行编辑');
   if (selection.type === 'beat') {
     const index = project.beats.findIndex((beat) => beat.id === selection.id);
     if (index < 0) return '';
     const beat = project.beats[index];
     const kindLabel =
       beat.kind === 'combat'
-        ? '战斗区间'
+        ? t('战斗区间')
         : beat.kind === 'traversal'
-          ? '通过区间'
+          ? t('通过区间')
           : beat.kind === 'undecided'
-            ? '待定区间'
-            : '自定义区间';
-    return `BEAT ${index + 1} / ${project.beats.length} · ${kindLabel}${beat.locked ? ' · 已锁定' : ''} · ${formatTime(beat.startMs)} – ${formatTime(beat.endMs)}`;
+            ? t('待定区间')
+            : t('自定义区间');
+    return t('BEAT {index} / {total} · {kind}{locked} · {start} – {end}', {
+      index: index + 1,
+      total: project.beats.length,
+      kind: kindLabel,
+      locked: beat.locked ? t(' · 已锁定') : '',
+      start: formatTime(beat.startMs),
+      end: formatTime(beat.endMs),
+    });
   }
   if (selection.type === 'env') {
     const index = project.environments.findIndex((env) => env.id === selection.id);
     if (index < 0) return '';
     const env = project.environments[index];
-    const kindLabel = env.kind === 'undecided' ? '待定区间' : '环境段';
-    return `${kindLabel} ${index + 1} / ${project.environments.length} · ${env.label || '未命名'} · ${formatTime(env.startMs)} – ${formatTime(env.endMs)}`;
+    const kindLabel = env.kind === 'undecided' ? t('待定区间') : t('环境段');
+    return t('{kind} {index} / {total} · {label} · {start} – {end}', {
+      kind: kindLabel,
+      index: index + 1,
+      total: project.environments.length,
+      label: env.label || t('未命名'),
+      start: formatTime(env.startMs),
+      end: formatTime(env.endMs),
+    });
   }
   const index = project.tension.points.findIndex((point) => point.id === selection.id);
   if (index < 0) return '';
   const point = project.tension.points[index];
-  return `控制点 ${index + 1} / ${project.tension.points.length} · ${formatTime(point.t)} · ${project.tension.label} ${formatTensionValue(point.v)}`;
+  return t('控制点 {index} / {total} · {time} · {label} {value}', {
+    index: index + 1,
+    total: project.tension.points.length,
+    time: formatTime(point.t),
+    label: displayMetricLabel(language, project.tension.label),
+    value: formatTensionValue(point.v),
+  });
 }
 
 function ThemeIcon({ theme }: { theme: Theme }) {
@@ -127,7 +158,7 @@ function ThemeIcon({ theme }: { theme: Theme }) {
 }
 
 /** A compact UE5-style menu: focuses the first item on open and closes after choosing one. */
-function AppMenu({ label, children }: { label: string; children: ReactNode }) {
+function AppMenu({ label, ariaLabel, children }: { label: string; ariaLabel?: string; children: ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null);
   return (
     <details className="app-menu" ref={ref}>
@@ -135,7 +166,7 @@ function AppMenu({ label, children }: { label: string; children: ReactNode }) {
       <div
         className="app-menu-popup"
         role="menu"
-        aria-label={`${label}菜单`}
+        aria-label={ariaLabel ?? label}
         onClick={(event) => {
           const target = event.target as HTMLElement;
           if (target.closest('button')) ref.current?.removeAttribute('open');
@@ -189,10 +220,17 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
   const [saveState, setSaveState] = useState<SaveState>('saved');
   const [exportOpen, setExportOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(() => initialTheme ?? loadTheme());
+  const [language, setLanguage] = useState<Language>(() => loadLanguage());
+  setActiveLanguage(language);
+  const t = useCallback<Translate>((key, vars) => translate(language, key, vars), [language]);
 
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    applyLanguage(language);
+  }, [language]);
 
   const toggleTheme = useCallback(() => {
     const next = nextTheme(theme);
@@ -201,11 +239,17 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     setTheme(next);
   }, [theme]);
 
+  const toggleLanguage = useCallback(() => {
+    const next: Language = language === 'zh' ? 'en' : 'zh';
+    persistLanguage(next);
+    setLanguage(next);
+  }, [language]);
+
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const notify: Notify = useCallback((message, kind = 'info') => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-    setToast({ id: Date.now(), message, kind });
+    setToast({ id: Date.now(), message: t(message), kind });
     toastTimerRef.current = window.setTimeout(
       () => {
         setToast(null);
@@ -213,7 +257,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       },
       kind === 'error' ? 5000 : 3200,
     );
-  }, []);
+  }, [t]);
   useEffect(
     () => () => {
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
@@ -342,11 +386,14 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       const filename = `${sanitizeFilename(project.title || 'pacing-chart', 'pacing-chart')}.json`;
       const blob = new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' });
       downloadBlob(blob, filename);
-      notify('已保存 JSON 文件');
+      notify(t('已保存 JSON 文件'));
     } catch (error) {
-      notify(`保存失败：${error instanceof Error ? error.message : '未知错误'}`, 'error');
+      notify(
+        t('保存失败：{message}', { message: error instanceof Error ? t(error.message) : t('未知错误') }),
+        'error',
+      );
     }
-  }, [notify]);
+  }, [notify, t]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -360,17 +407,17 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       try {
         data = JSON.parse(text);
       } catch {
-        notify('无法读取：文件不是有效的 JSON', 'error');
+        notify(t('无法读取：文件不是有效的 JSON'), 'error');
         return;
       }
       const project = tryParseProject(data);
       if (!project) {
-        notify('无法打开：文件不是有效的节奏图工程', 'error');
+        notify(t('无法打开：文件不是有效的节奏图工程'), 'error');
         return;
       }
-      replaceProject(project, `已打开「${project.title || file.name}」`);
+      replaceProject(project, t('已打开「{name}」', { name: project.title || file.name }));
     } catch (error) {
-      notify(error instanceof Error ? error.message : '打开文件失败', 'error');
+      notify(error instanceof Error ? t(error.message) : t('打开文件失败'), 'error');
     }
   }
 
@@ -382,7 +429,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       const index = project.beats.findIndex((beat) => beat.id === sel.id);
       if (index < 0) return;
       if (project.beats[index].locked) {
-        notify('该区间已锁定，请先解锁后再删除', 'error');
+        notify(t('该区间已锁定，请先解锁后再删除'), 'error');
         return;
       }
       const result = deleteBeat(project, sel.id);
@@ -401,14 +448,14 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     const point = project.tension.points.find((item) => item.id === sel.id);
     if (!point) return;
     if (isPointLocked(project, point)) {
-      notify('该控制点所属区间已锁定，请先解锁后再删除', 'error');
+      notify(t('该控制点所属区间已锁定，请先解锁后再删除'), 'error');
       return;
     }
     const next = removeTensionPoint(project, sel.id);
     if (next === project) return;
     applyImmediate(() => next);
     select(null);
-  }, [applyImmediate, notify, select]);
+  }, [applyImmediate, notify, select, t]);
 
   const splitSelected = useCallback(() => {
     const sel = selectionRef.current;
@@ -418,15 +465,15 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       const beat = project.beats.find((item) => item.id === sel.id);
       if (!beat) return;
       if (beat.locked) {
-        notify('该区间已锁定，请先解锁后再拆分', 'error');
+        notify(t('该区间已锁定，请先解锁后再拆分'), 'error');
         return;
       }
       const result = splitBeat(project, sel.id, Math.round((beat.startMs + beat.endMs) / 2));
       if (!result) {
         notify(
           beat.kind === 'undecided'
-            ? '区间太短，无法在中点拆分（每段至少 1 毫秒）'
-            : '区间太短，无法在中点拆分（每段至少 0.25 秒）',
+            ? t('区间太短，无法在中点拆分（每段至少 1 毫秒）')
+            : t('区间太短，无法在中点拆分（每段至少 0.25 秒）'),
           'error',
         );
         return;
@@ -440,13 +487,13 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       if (!env) return;
       const result = splitEnv(project, sel.id, Math.round((env.startMs + env.endMs) / 2));
       if (!result) {
-        notify('环境段太短，无法在中点拆分（每段至少 0.25 秒）', 'error');
+        notify(t('环境段太短，无法在中点拆分（每段至少 0.25 秒）'), 'error');
         return;
       }
       applyImmediate(() => result.project);
       select({ type: 'env', id: result.newEnvId });
     }
-  }, [applyImmediate, notify, select]);
+  }, [applyImmediate, notify, select, t]);
 
   // Global shortcuts. Inputs, textareas, selects and contenteditable fields keep their own keys.
   useEffect(() => {
@@ -511,8 +558,8 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
   const canUndo = history.past.length > 0;
   const canRedo = history.future.length > 0;
   const saveLabel =
-    saveState === 'saved' ? '已自动保存' : saveState === 'saving' ? '保存中…' : '自动保存失败';
-  const selectionText = describeSelection(present, selection);
+    saveState === 'saved' ? t('已自动保存') : saveState === 'saving' ? t('保存中…') : t('自动保存失败');
+  const selectionText = describeSelection(present, selection, language);
 
   return (
     <div className="app-shell">
@@ -531,74 +578,67 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
               </svg>
             </span>
             <div className="brand-text">
-              <strong>节奏图编辑器</strong>
+              <strong>{t('节奏图编辑器')}</strong>
               <span>Pacing Chart Studio</span>
             </div>
           </div>
 
-          <nav className="menubar-menus" aria-label="主菜单">
-            <AppMenu label="文件">
+          <nav className="menubar-menus" aria-label={t('主菜单')}>
+            <AppMenu label={t('文件')} ariaLabel={t('文件菜单')}>
               <MenuItem
-                label="新建空白关卡"
-                onClick={() => replaceProject(makeBlankProject(), '已新建空白关卡')}
+                label={t('新建空白关卡')}
+                onClick={() => replaceProject(makeBlankProject(), t('已新建空白关卡'))}
               />
               <MenuItem
-                label="载入示例关卡"
-                onClick={() => replaceProject(makeSampleProject(), '已载入示例关卡')}
+                label={t('载入示例关卡')}
+                onClick={() => replaceProject(makeSampleProject(), t('已载入示例关卡'))}
               />
               <div className="menu-sep" />
-              <MenuItem label="打开 JSON…" shortcut="Ctrl+O" onClick={() => fileInputRef.current?.click()} />
-              <MenuItem label="保存 JSON" shortcut="Ctrl+S" onClick={saveJson} />
+              <MenuItem label={t('打开 JSON…')} shortcut="Ctrl+O" onClick={() => fileInputRef.current?.click()} />
+              <MenuItem label={t('保存 JSON')} shortcut="Ctrl+S" onClick={saveJson} />
               <div className="menu-sep" />
-              <MenuItem label="导出图表…" onClick={() => setExportOpen(true)} />
+              <MenuItem label={t('导出图表…')} onClick={() => setExportOpen(true)} />
             </AppMenu>
-            <AppMenu label="编辑">
-              <MenuItem label="撤销上一步" shortcut="Ctrl+Z" onClick={undo} disabled={!canUndo} />
-              <MenuItem label="重做下一步" shortcut="Ctrl+Y" onClick={redo} disabled={!canRedo} />
-              <div className="menu-sep" />
-              <MenuItem label="删除所选" shortcut="Del" onClick={deleteSelected} disabled={!selection} />
-              <MenuItem label="在中点拆分" shortcut="S" onClick={splitSelected} disabled={!selection} />
-            </AppMenu>
-            <AppMenu label="视图">
+            <AppMenu label={t('视图')} ariaLabel={t('视图菜单')}>
               <MenuItem
-                label="放大画布"
+                label={t('放大画布')}
                 onClick={() => setZoom((value) => clamp(value + ZOOM_STEP, ZOOM_MIN, ZOOM_MAX))}
                 disabled={zoom >= ZOOM_MAX}
               />
               <MenuItem
-                label="缩小画布"
+                label={t('缩小画布')}
                 onClick={() => setZoom((value) => clamp(value - ZOOM_STEP, ZOOM_MIN, ZOOM_MAX))}
                 disabled={zoom <= ZOOM_MIN}
               />
-              <MenuItem label="重置为 100%" onClick={() => setZoom(100)} />
+              <MenuItem label={t('重置为 100%')} onClick={() => setZoom(100)} />
               <div className="menu-sep" />
               <MenuItem
-                label={theme === 'light' ? '切换深色主题' : '切换浅色主题'}
+                label={theme === 'light' ? t('切换深色主题') : t('切换浅色主题')}
                 onClick={toggleTheme}
               />
             </AppMenu>
           </nav>
 
           <div className="doc-summary">
-            <span className="doc-title" title={present.title || '未命名关卡'}>
-              {present.title || '未命名关卡'}
+            <span className="doc-title" title={present.title || t('未命名关卡')}>
+              {present.title || t('未命名关卡')}
             </span>
-            <span className={`save-state save-${saveState}`} title="编辑内容自动保存在当前浏览器中">
+            <span className={`save-state save-${saveState}`} title={t('编辑内容自动保存在当前浏览器中')}>
               <i aria-hidden="true" />
               {saveLabel}
             </span>
           </div>
         </div>
 
-        <div className="toolbar topbar-actions" role="toolbar" aria-label="主工具栏">
+        <div className="toolbar topbar-actions" role="toolbar" aria-label={t('主工具栏')}>
           <div className="toolbar-group">
             <button
               type="button"
               className="btn btn-icon btn-toolbar"
               onClick={undo}
               disabled={!canUndo}
-              aria-label="撤销"
-              title="撤销 (Ctrl+Z)"
+              aria-label={t('撤销')}
+              title={t('撤销 (Ctrl+Z)')}
             >
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
                 <path
@@ -615,8 +655,8 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
               className="btn btn-icon btn-toolbar"
               onClick={redo}
               disabled={!canRedo}
-              aria-label="重做"
-              title="重做 (Ctrl+Shift+Z / Ctrl+Y)"
+              aria-label={t('重做')}
+              title={t('重做 (Ctrl+Shift+Z / Ctrl+Y)')}
             >
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
                 <path
@@ -634,56 +674,69 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
             <button
               type="button"
               className="btn btn-ghost btn-toolbar"
-              onClick={() => replaceProject(makeSampleProject(), '已载入示例关卡')}
-              title="载入参考图同款的 13 BEAT 示例"
+              onClick={() => replaceProject(makeSampleProject(), t('已载入示例关卡'))}
+              title={t('载入参考图同款的 13 BEAT 示例')}
             >
-              示例
+              {t('示例')}
             </button>
             <button
               type="button"
               className="btn btn-ghost btn-toolbar"
-              onClick={() => replaceProject(makeBlankProject(), '已新建空白关卡')}
-              title="新建空白关卡（可撤销）"
+              onClick={() => replaceProject(makeBlankProject(), t('已新建空白关卡'))}
+              title={t('新建空白关卡（可撤销）')}
             >
-              空白
+              {t('空白')}
             </button>
             <button
               type="button"
               className="btn btn-ghost btn-toolbar"
               onClick={() => fileInputRef.current?.click()}
-              title="打开 JSON 工程文件 (Ctrl+O)"
+              title={t('打开 JSON 工程文件 (Ctrl+O)')}
             >
-              打开
+              {t('打开')}
             </button>
             <button
               type="button"
               className="btn btn-secondary btn-toolbar"
               onClick={saveJson}
-              title="保存 JSON 工程文件 (Ctrl+S)"
+              title={t('保存 JSON 工程文件 (Ctrl+S)')}
             >
-              保存
+              {t('保存')}
             </button>
             <button
               type="button"
               className="btn btn-primary btn-toolbar"
               onClick={() => setExportOpen(true)}
-              title="导出 SVG 或 PNG"
+              title={t('导出 SVG 或 PNG')}
             >
-              导出…
+              {t('导出…')}
             </button>
           </div>
 
           <div className="toolbar-spacer" />
-          <span className="toolbar-hint">拖动 · Shift+拖动 · Alt 磁吸</span>
+          <span className="toolbar-hint">{t('拖动 · Shift+拖动 · Alt 磁吸')}</span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-toolbar language-toggle"
+            onClick={toggleLanguage}
+            aria-label={t('切换界面语言为 {language}', { language: language === 'zh' ? 'English' : '中文' })}
+            title={t('切换界面语言为 {language}', { language: language === 'zh' ? 'English' : '中文' })}
+          >
+            <span>{t('中文')} / {t('English')}</span>
+          </button>
           <button
             type="button"
             className="btn btn-ghost btn-toolbar theme-toggle"
             onClick={toggleTheme}
-            aria-label={`当前${theme === 'light' ? '浅色' : '深色'}主题，切换到${theme === 'light' ? '深色' : '浅色'}主题`}
-            title={`切换到${theme === 'light' ? '深色' : '浅色'}主题`}
+            aria-label={
+              theme === 'light'
+                ? t('当前浅色主题，切换到深色主题')
+                : t('当前深色主题，切换到浅色主题')
+            }
+            title={theme === 'light' ? t('切换到深色主题') : t('切换到浅色主题')}
           >
             <ThemeIcon theme={theme} />
-            <span>{theme === 'light' ? '浅色' : '深色'}</span>
+            <span>{theme === 'light' ? t('浅色') : t('深色')}</span>
           </button>
         </div>
 
@@ -699,22 +752,22 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       </header>
 
       <main className="workspace">
-        <Outliner project={present} selection={selection} onSelect={select} />
+        <Outliner project={present} selection={selection} onSelect={select} language={language} />
 
-        <section className="stage" aria-label="图表编辑区">
+        <section className="stage" aria-label={t('图表编辑区')}>
           <div className="stage-bar">
-            <span className="stage-title">视口</span>
+            <span className="stage-title">{t('视口')}</span>
             <span className="stage-crumb" aria-live="polite">
-              {selectionText || '点击分段、环境带或圆点进行编辑'}
+              {selectionText || t('点击分段、环境带或圆点进行编辑')}
             </span>
-            <div className="zoom-group" role="group" aria-label="画布缩放">
+            <div className="zoom-group" role="group" aria-label={t('画布缩放')}>
               <button
                 type="button"
                 className="zoom-btn"
                 onClick={() => setZoom((value) => clamp(value - ZOOM_STEP, ZOOM_MIN, ZOOM_MAX))}
                 disabled={zoom <= ZOOM_MIN}
-                aria-label="缩小画布"
-                title="缩小画布"
+                aria-label={t('缩小画布')}
+                title={t('缩小画布')}
               >
                 −
               </button>
@@ -722,7 +775,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
                 type="button"
                 className="zoom-value"
                 onClick={() => setZoom(100)}
-                title="重置为适应宽度（100%）"
+                title={t('重置为适应宽度（100%）')}
               >
                 {zoom}%
               </button>
@@ -731,8 +784,8 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
                 className="zoom-btn"
                 onClick={() => setZoom((value) => clamp(value + ZOOM_STEP, ZOOM_MIN, ZOOM_MAX))}
                 disabled={zoom >= ZOOM_MAX}
-                aria-label="放大画布"
-                title="放大画布"
+                aria-label={t('放大画布')}
+                title={t('放大画布')}
               >
                 +
               </button>
@@ -750,6 +803,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
                   edit={edit}
                   notify={notify}
                   tone={theme}
+                  language={language}
                 />
               </div>
             </div>
@@ -763,29 +817,30 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
           onEdit={applyImmediate}
           onSelect={select}
           notify={notify}
+          language={language}
         />
       </main>
 
-      <footer className="statusbar" aria-label="状态栏">
+      <footer className="statusbar" aria-label={t('状态栏')}>
         <div className="statusbar-group">
-          <span className="status-pill">就绪</span>
+          <span className="status-pill">{t('就绪')}</span>
           <span>{present.beats.length} Beat</span>
           <span className="status-sep" aria-hidden="true" />
-          <span>{present.environments.length} 环境带</span>
+          <span>{present.environments.length} {t('环境带')}</span>
           <span className="status-sep" aria-hidden="true" />
-          <span>{present.tension.points.length} 控制点</span>
+          <span>{present.tension.points.length} {t('控制点')}</span>
           <span className="status-sep" aria-hidden="true" />
-          <span>总时长 {formatTime(present.durationMs)}</span>
+          <span>{t('总时长 {time}', { time: formatTime(present.durationMs) })}</span>
         </div>
         <div className="statusbar-group statusbar-right">
-          <span>缩放 {zoom}%</span>
+          <span>{t('缩放 {percent}%', { percent: zoom })}</span>
           <span className="status-sep" aria-hidden="true" />
           <span className={`save-state save-${saveState}`}>
             <i aria-hidden="true" />
             {saveLabel}
           </span>
           <span className="status-sep" aria-hidden="true" />
-          <span>{theme === 'light' ? '浅色主题' : '深色主题'}</span>
+          <span>{theme === 'light' ? t('浅色主题') : t('深色主题')}</span>
         </div>
       </footer>
 
@@ -800,7 +855,12 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       ) : null}
 
       {exportOpen ? (
-        <ExportDialog project={present} onClose={() => setExportOpen(false)} notify={notify} />
+        <ExportDialog
+          project={present}
+          onClose={() => setExportOpen(false)}
+          notify={notify}
+          language={language}
+        />
       ) : null}
     </div>
   );
