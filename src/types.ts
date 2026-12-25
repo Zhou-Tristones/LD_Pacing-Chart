@@ -42,6 +42,8 @@ export interface TensionPoint {
   t: number;
   /** Emotion-metric value on the 0..10 scale. */
   v: number;
+  /** Optional short label used to distinguish this point in editors. */
+  label?: string;
   /** Optional description of the event happening at this control point. */
   event?: string;
   /**
@@ -65,8 +67,8 @@ export interface DisplayOptions {
 }
 
 export interface Project {
-  /** v12 adds the snap step; v1–v11 files are migrated on import. */
-  version: 12;
+  /** v13 adds optional control-point labels; v1–v12 files are migrated on import. */
+  version: 13;
   title: string;
   durationMs: number;
   /** Time-grid step used by snapping during drags, in milliseconds. */

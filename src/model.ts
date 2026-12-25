@@ -23,6 +23,7 @@ import {
 import {
   DEFAULT_TENSION_LABEL,
   TENSION_MAX,
+  normalizePointLabel,
   normalizeTensionLabel,
   normalizePointEvent,
   roundTensionValue,
@@ -778,6 +779,21 @@ export function setTensionEvent(project: Project, pointId: string, rawEvent: str
   });
 }
 
+/** Set or clear the optional short label attached to one control point. */
+export function setTensionPointLabel(project: Project, pointId: string, rawLabel: string): Project {
+  const point = project.tension.points.find((p) => p.id === pointId);
+  if (!point) return project;
+  if (isPointLocked(project, point)) return project;
+  const label = normalizePointLabel(rawLabel);
+  if (label === (point.label ?? '')) return project;
+  return updateProject(project, (draft) => {
+    const target = draft.tension.points.find((p) => p.id === pointId);
+    if (!target) return;
+    if (label) target.label = label;
+    else delete target.label;
+  });
+}
+
 /**
  * Manually assign a boundary control point to one of its two adjacent Beats.
  * Points on the outer endpoints or inside a Beat cannot be re-assigned.
@@ -900,7 +916,7 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
     const beyond = oldPts.filter((p) => p.t >= newDuration);
     if (beyond.length > 0) {
       const last = beyond[beyond.length - 1];
-      kept.push({ id: last.id, t: newDuration, v: last.v });
+      kept.push({ ...last, t: newDuration });
     }
     next.tension.points = normalizePointTimes(kept, newDuration);
   }
@@ -1065,7 +1081,7 @@ export function makeSampleProject(): Project {
     showMetricScale: true,
   };
   return {
-    version: 12,
+    version: 13,
     title: '关卡节奏示例',
     durationMs: 528000,
     snapMs: DEFAULT_SNAP_MS,
@@ -1090,7 +1106,7 @@ export function makeBlankProject(): Project {
   const p1 = newId('pt');
   const p2 = newId('pt');
   return {
-    version: 12,
+    version: 13,
     title: '未命名关卡',
     durationMs: 120000,
     snapMs: DEFAULT_SNAP_MS,

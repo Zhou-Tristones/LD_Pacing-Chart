@@ -349,6 +349,12 @@ const EN: Record<string, string> = {
   '发生的事件（可选）': 'Event (optional)',
   '控制点事件': 'Control point event',
   '如：首次遭遇精英敌人 / 取得关键道具': 'e.g. First elite encounter / Obtained key item',
+  '控制点标签': 'Control point label',
+  '如：BOSS 登场 / 存档点 / 拐点': 'e.g. Boss entrance / Save point / Turning point',
+  '标签只用于在关卡大纲和搜索中区分控制点，不会绘制到画布或导出图中。':
+    'Labels only distinguish control points in the Level Outline and search; they are not drawn on the canvas or exported.',
+  '该控制点归属于已锁定的 Beat，不能修改标签、时间、{metric}、事件，也不能删除。':
+    'This control point belongs to a locked Beat; its label, time, {metric}, and event cannot be edited, and it cannot be deleted.',
   '删除该控制点': 'Remove this control point',
   '删除控制点': 'Delete control point',
   '事件是可选的文字记录，随项目保存与导出，不参与图表绘制。直接双击曲线区的空白处或曲线上即可添加新控制点；拖动圆点可调整位置；按住 Alt 暂时关闭吸附。':

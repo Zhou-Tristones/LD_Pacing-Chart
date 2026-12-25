@@ -76,6 +76,8 @@ export function Outliner({ project, selection, onSelect, language = 'zh' }: Outl
           matches(normalized, [
             `控制点 ${index + 1}`,
             t('控制点 {i}', { i: index + 1 }),
+            t('控制点 {i}', { i: String(index + 1).padStart(2, '0') }),
+            point.label,
             formatTime(point.t),
             formatTensionValue(point.v),
             point.event,
@@ -246,6 +248,19 @@ export function Outliner({ project, selection, onSelect, language = 'zh' }: Outl
           <ul className="outliner-list">
             {points.map(({ point, index }) => {
               const active = selection?.type === 'point' && selection.id === point.id;
+              const pointIndex = String(index + 1).padStart(2, '0');
+              const hasLabel = Boolean(point.label?.trim());
+              const pointName = point.label || t('控制点 {i}', { i: pointIndex });
+              const metricName = displayMetricLabel(language, project.tension.label);
+              const pointTitle = [
+                hasLabel ? pointIndex : null,
+                pointName,
+                formatTime(point.t),
+                `${metricName} ${formatTensionValue(point.v)}`,
+                point.event,
+              ]
+                .filter(Boolean)
+                .join(' · ');
               return (
                 <li key={point.id}>
                   <button
@@ -256,15 +271,16 @@ export function Outliner({ project, selection, onSelect, language = 'zh' }: Outl
                     data-outliner-selected={active ? 'true' : 'false'}
                     aria-pressed={active}
                     onClick={() => onSelect({ type: 'point', id: point.id })}
-                    title={point.event ? `${formatTime(point.t)} · ${formatTensionValue(point.v)} · ${point.event}` : undefined}
+                    title={pointTitle}
                   >
                     <span className="outliner-point-mark" aria-hidden="true">
                       <i />
                     </span>
                     <span className="outliner-row-main">
                       <span className="outliner-row-title">
-                        <span className="outliner-index">{String(index + 1).padStart(2, '0')}</span>
-                        <span className="outliner-row-name">{t('控制点')}</span>
+                        <span className={`outliner-row-name${hasLabel ? ' is-labeled' : ''}`}>
+                          {pointName}
+                        </span>
                         {isPointLocked(project, point) ? (
                           <span className="outliner-lock" title={t('所属区间已锁定')} aria-label={t('所属区间已锁定')}>
                             <svg viewBox="0 0 16 16" width="11" height="11" fill="none" aria-hidden="true">

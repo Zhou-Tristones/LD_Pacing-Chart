@@ -7,6 +7,7 @@ export const TENSION_STEP = 0.1;
 
 export const TENSION_LABEL_MAX_LENGTH = 20;
 export const POINT_EVENT_MAX_LENGTH = 80;
+export const POINT_LABEL_MAX_LENGTH = 40;
 export const DEFAULT_TENSION_LABEL = '紧张度';
 
 export interface TensionLabelPreset {
@@ -47,6 +48,12 @@ export function normalizeTensionLabel(raw: string): string {
 export function normalizePointEvent(raw: string): string {
   const cleaned = raw.trim().replace(/\s+/g, ' ');
   return Array.from(cleaned).slice(0, POINT_EVENT_MAX_LENGTH).join('');
+}
+
+/** Trim, collapse whitespace and cap the optional control-point label. Empty input means "unlabeled". */
+export function normalizePointLabel(raw: string): string {
+  const cleaned = raw.trim().replace(/\s+/g, ' ');
+  return Array.from(cleaned).slice(0, POINT_LABEL_MAX_LENGTH).join('');
 }
 
 export function roundTensionValue(value: number): number {

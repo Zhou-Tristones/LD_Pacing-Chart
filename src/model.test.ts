@@ -26,6 +26,7 @@ import {
   setSnapMs,
   setTensionEvent,
   setTensionLabel,
+  setTensionPointLabel,
   setTensionStyle,
   snapEndExtensionMs,
   snapTimeMs,
@@ -49,7 +50,7 @@ function must<T>(value: T | null | undefined): T {
 describe('project factories', () => {
   it('builds the 13-beat reference sample', () => {
     const p = makeSampleProject();
-    expect(p.version).toBe(12);
+    expect(p.version).toBe(13);
     expect(p.durationMs).toBe(528000);
     expect(p.beats).toHaveLength(13);
     expect(p.environments).toHaveLength(4);
@@ -72,7 +73,7 @@ describe('project factories', () => {
 
   it('builds the blank template', () => {
     const p = makeBlankProject();
-    expect(p.version).toBe(12);
+    expect(p.version).toBe(13);
     expect(p.durationMs).toBe(120000);
     expect(p.beats.map((b) => [b.startMs, b.endMs])).toEqual([
       [0, 30000],
@@ -861,6 +862,38 @@ describe('tension control points', () => {
     expect(tagged.tension.points[1].event).toBe('取得钥匙');
   });
 
+  it('sets, normalizes, caps and clears an optional label on one control point', () => {
+    const p = makeBlankProject();
+    const mid = p.tension.points[1];
+    const labeled = setTensionPointLabel(p, mid.id, '  Boss   登场  ');
+    expect(labeled.tension.points[1].label).toBe('Boss 登场');
+    expect(labeled.tension.points[0].label).toBeUndefined();
+    expect(setTensionPointLabel(labeled, mid.id, 'Boss 登场')).toBe(labeled);
+    expect(setTensionPointLabel(p, 'missing', 'x')).toBe(p);
+    expect(setTensionPointLabel(p, mid.id, '一'.repeat(50)).tension.points[1].label).toBe('一'.repeat(40));
+    const cleared = setTensionPointLabel(labeled, mid.id, '   ');
+    expect(cleared.tension.points[1].label).toBeUndefined();
+    expect('label' in cleared.tension.points[1]).toBe(false);
+    expect(setTensionPointLabel(cleared, mid.id, '')).toBe(cleared);
+    expect(p.tension.points[1].label).toBeUndefined();
+  });
+
+  it('keeps a point label through moves, normalization, cloning, scaling and extension', () => {
+    const p = makeBlankProject();
+    const mid = p.tension.points[1];
+    const labeled = setTensionPointLabel(p, mid.id, 'Boss 登场');
+    const moved = moveTensionPoint(labeled, mid.id, 70000, 4.2);
+    expect(moved.tension.points[1]).toMatchObject({ t: 70000, v: 4.2, label: 'Boss 登场' });
+    expect(normalizePointTimes(labeled.tension.points, 120000)[1].label).toBe('Boss 登场');
+    const added = must(addTensionPoint(labeled, 30000, 1)).project;
+    expect(added.tension.points.filter((pt) => pt.label === 'Boss 登场')).toHaveLength(1);
+    const scaled = setDuration(labeled, 60000, 'scale');
+    expect(scaled.tension.points.find((pt) => pt.label === 'Boss 登场')?.label).toBe('Boss 登场');
+    const extended = extendDurationWithPendingBeat(labeled, 180000);
+    expect(extended.tension.points[1].label).toBe('Boss 登场');
+    expect(labeled.tension.points[1].label).toBe('Boss 登场');
+  });
+
   it('normalizes times: sorts, clamps and enforces the minimum gap', () => {
     const points = [
       { id: 'a', t: 9000, v: 1 },
@@ -1212,6 +1245,7 @@ describe('beat locking', () => {
     expect(moveTensionPoint(locked, boundaryPoint.id, 45000, 5)).toBe(locked);
     expect(moveTensionPoint(locked, boundaryPoint.id, 42811, 5)).toBe(locked);
     expect(setTensionEvent(locked, boundaryPoint.id, 'X')).toBe(locked);
+    expect(setTensionPointLabel(locked, boundaryPoint.id, 'X')).toBe(locked);
     expect(removeTensionPoint(locked, boundaryPoint.id)).toBe(locked);
     expect(addTensionPoint(locked, 50000, 5)).toBeNull();
     const boundaryLocked = setBeatLocked(makeSampleProject(), p.beats[1].id, true);
@@ -1366,7 +1400,7 @@ describe('snapping', () => {
   it('changes the grid when the project snap step changes', () => {
     const p = setSnapMs(makeSampleProject(), 5000);
     expect(p.snapMs).toBe(5000);
-    expect(p.version).toBe(12);
+    expect(p.version).toBe(13);
     expect(snapTimeMs(7300, p)).toBe(5000);
     expect(snapTimeMs(7800, p)).toBe(10000);
     expect(setSnapMs(p, 5000)).toBe(p);

@@ -15,6 +15,7 @@ import { normalizePointOwnerForProject } from './ownership';
 import {
   DEFAULT_TENSION_LABEL,
   POINT_EVENT_MAX_LENGTH,
+  POINT_LABEL_MAX_LENGTH,
   TENSION_LABEL_MAX_LENGTH,
   TENSION_MAX,
   roundTensionValue,
@@ -91,7 +92,7 @@ function tensionStyleValue(
 /**
  * Validate and normalize an imported / autosaved project.
  * Accepts v1 projects (0–100 emotion scale), v2 projects (older curve/point style
- * limits) and v3–v12 projects. Everything is written back as version 12; a legacy
+ * limits) and v3–v13 projects. Everything is written back as version 13; a legacy
  * `display.showAxes` field is ignored because axes are no longer drawn, older files
  * without `enemyPresets` receive the default library, and points without an `event`
  * keep an empty event note. The undecided Beat kind is preserved, without a custom colour.
@@ -99,7 +100,8 @@ function tensionStyleValue(
  * environment note is kept as plain text. v11 adds the optional Beat `locked` flag and
  * boundary control-point `ownerBeatId`; a `locked` undecided Beat is rejected and stale
  * ownership overrides are dropped after the Beat layout is validated. v12 adds the snap
- * grid step (`snapMs`) and defaults it to 1 second when missing.
+ * grid step (`snapMs`) and defaults it to 1 second when missing. v13 adds the optional
+ * control-point `label`; files without it stay unlabeled.
  * Throws a user-facing Chinese error message when the data is not a valid project.
  */
 export function parseProject(input: unknown): Project {
@@ -116,9 +118,10 @@ export function parseProject(input: unknown): Project {
     o.version !== 9 &&
     o.version !== 10 &&
     o.version !== 11 &&
-    o.version !== 12
+    o.version !== 12 &&
+    o.version !== 13
   ) {
-    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7、8、9、10、11 与 12）`);
+    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7、8、9、10、11、12 与 13）`);
   }
   const legacyScale = o.version === 1;
   const legacyStyle = o.version === 1 || o.version === 2;
@@ -309,6 +312,15 @@ export function parseProject(input: unknown): Project {
           }
           if (cleaned) event = cleaned;
         }
+        let label: string | undefined;
+        if (p.label !== undefined) {
+          if (typeof p.label !== 'string') fail(`${path}.label 必须是字符串`);
+          const cleaned = p.label.trim().replace(/\s+/g, ' ');
+          if (Array.from(cleaned).length > POINT_LABEL_MAX_LENGTH) {
+            fail(`${path}.label 不能超过 ${POINT_LABEL_MAX_LENGTH} 个字符`);
+          }
+          if (cleaned) label = cleaned;
+        }
         const id = typeof p.id === 'string' && p.id ? p.id : newId('pt');
         let ownerBeatId: string | undefined;
         if (p.ownerBeatId !== undefined) {
@@ -319,6 +331,7 @@ export function parseProject(input: unknown): Project {
           id,
           t,
           v: roundTensionValue(legacyScale ? rawV / 10 : rawV),
+          ...(label ? { label } : {}),
           ...(event ? { event } : {}),
           ...(ownerBeatId ? { ownerBeatId } : {}),
         });
@@ -343,7 +356,7 @@ export function parseProject(input: unknown): Project {
   };
 
   const project: Project = {
-    version: 12,
+    version: 13,
     title,
     durationMs,
     snapMs,

@@ -39,6 +39,7 @@ import {
   setSnapMs,
   setPointOwner,
   setTensionEvent,
+  setTensionPointLabel,
   setTensionStyle,
   setTensionLabel,
   setDuration,
@@ -73,6 +74,7 @@ import type {
 import {
   DEFAULT_TENSION_LABEL,
   POINT_EVENT_MAX_LENGTH,
+  POINT_LABEL_MAX_LENGTH,
   TENSION_LABEL_MAX_LENGTH,
   TENSION_LABEL_PRESETS,
   TENSION_MAX,
@@ -1795,6 +1797,11 @@ function PointSection({ project, point, index, total, edit, onEdit, onSelect, no
     return true;
   }
 
+  function commitLabel(raw: string): boolean {
+    edit.live((cur) => setTensionPointLabel(cur, point.id, raw));
+    return true;
+  }
+
   function handleDelete() {
     const next = removeTensionPoint(project, point.id);
     if (next === project) return;
@@ -1826,11 +1833,27 @@ function PointSection({ project, point, index, total, edit, onEdit, onSelect, no
 
       {pointLocked ? (
         <p className="lock-banner" role="status">
-          {tr("该控制点归属于已锁定的 Beat，不能修改时间、")}{metricLabel}{tr("、事件，也不能删除。")}
+          {tr("该控制点归属于已锁定的 Beat，不能修改标签、时间、{metric}、事件，也不能删除。", { metric: metricLabel })}
         </p>
       ) : null}
 
       <fieldset className="insp-lockable" disabled={pointLocked}>
+        <div className="field">
+          <span className="field-label">{tr("控制点标签")}</span>
+          <DraftInput
+            value={point.label ?? ''}
+            onCommit={commitLabel}
+            onBegin={() => edit.begin()}
+            onEnd={() => edit.end()}
+            ariaLabel={tr("控制点标签")}
+            placeholder={tr("如：BOSS 登场 / 存档点 / 拐点")}
+            maxLength={POINT_LABEL_MAX_LENGTH}
+          />
+          <p className="field-hint">
+            {tr("标签只用于在关卡大纲和搜索中区分控制点，不会绘制到画布或导出图中。")}
+          </p>
+        </div>
+
         <div className="field">
           <span className="field-label">{tr("归属区间")}</span>
           {pair ? (

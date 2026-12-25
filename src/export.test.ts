@@ -48,6 +48,13 @@ describe('standalone SVG export', () => {
     expect(markup).not.toContain('<A>');
   });
 
+  it('does not render editor-only control-point labels in standalone exports', () => {
+    const project = makeSampleProject();
+    project.tension.points[0].label = 'POINT_LABEL_SHOULD_NOT_EXPORT';
+    const markup = buildSvgMarkup(project);
+    expect(markup).not.toContain('POINT_LABEL_SHOULD_NOT_EXPORT');
+  });
+
   it('draws no coordinate axes or TIME label, while the duration stays in the footer', () => {
     const project = makeSampleProject();
     const layout = computeLayout(project);
