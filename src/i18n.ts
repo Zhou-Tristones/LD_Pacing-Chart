@@ -554,7 +554,7 @@ const EN: Record<string, string> = {
   "关闭导出对话框、操作指南或顶部菜单": "Close the export dialog, operation guide, or open top menu",
   "在控件间移动键盘焦点": "Move keyboard focus between controls",
   "激活当前聚焦的按钮、复选框或标签页": "Activate the focused button, checkbox, or tab",
-  "输入框、文本域、下拉框或可编辑区域聚焦时，全局快捷键不会触发；Esc 会取消当前输入草稿。": "Global shortcuts are disabled while an input, textarea, select, or editable area has focus; Esc cancels the current input draft.",
+  "输入框、文本域、下拉框或可编辑区域聚焦时，除界面缩放（Ctrl+= / Ctrl+- / Ctrl+0）外，全局快捷键不会触发；Esc 会取消当前输入草稿。": "Global shortcuts are disabled while an input, textarea, select, or editable area has focus, except interface zoom (Ctrl+= / Ctrl+- / Ctrl+0); Esc cancels the current input draft.",
   "macOS 上 Ctrl 对应 ⌘ 键。": "On macOS, use ⌘ instead of Ctrl.",
   "BEAT {index} / {total} · {kind}{locked} · {start} – {end}": "BEAT {index} / {total} · {kind}{locked} · {start} – {end}",
   "{kind} {index} / {total} · {label} · {start} – {end}": "{kind} {index} / {total} · {label} · {start} – {end}",
@@ -667,6 +667,16 @@ const EN: Record<string, string> = {
   "切换视图失败：{message}": "Failed to switch view: {message}",
   "打开文件夹失败：{message}": "Failed to open folder: {message}",
   "文件不是有效的节奏图工程": "Not a valid pacing chart project",
+  "界面": "UI",
+  "界面缩放": "UI scale",
+  "界面缩放：整体缩放界面元素，不改变布局": "Scale the interface without changing the layout",
+  "放大界面": "Zoom interface in",
+  "缩小界面": "Zoom interface out",
+  "重置界面为 100%": "Reset interface to 100%",
+  "界面与视图": "Interface & view",
+  "放大界面整体缩放比例（不改变布局）": "Increase the interface scale without changing the layout",
+  "缩小界面整体缩放比例（不改变布局）": "Decrease the interface scale without changing the layout",
+  "重置界面缩放为 100%": "Reset the interface scale to 100%",
 };
 
 export function translate(language: Language, key: string, vars?: TranslationVars): string {

@@ -7,12 +7,16 @@ import type {
 import { formatTime } from '../format';
 import type { Language, Translate } from '../i18n';
 import type { Theme } from '../theme';
+import type { UiScale } from '../uiScale';
+import { UiScaleControl } from './UiScaleControl';
 
 interface ProjectLibraryProps {
   onboarding: boolean;
   t: Translate;
   language: Language;
   theme: Theme;
+  uiScale: UiScale;
+  onUiScaleChange: (scale: UiScale) => void;
   onToggleTheme: () => void;
   onToggleLanguage: () => void;
   workingDirectory: string | null;
@@ -291,6 +295,8 @@ export function ProjectLibrary(props: ProjectLibraryProps) {
     t,
     language,
     theme,
+    uiScale,
+    onUiScaleChange,
     onToggleTheme,
     onToggleLanguage,
     workingDirectory,
@@ -423,6 +429,7 @@ export function ProjectLibrary(props: ProjectLibraryProps) {
 
   const topbarControls = (
     <div className="library-topbar-controls">
+      <UiScaleControl t={t} uiScale={uiScale} onChange={onUiScaleChange} />
       <button
         type="button"
         className="btn btn-ghost library-icon-btn"

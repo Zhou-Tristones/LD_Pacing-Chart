@@ -16,6 +16,7 @@ import { Outliner } from './components/Outliner';
 import { ProjectLibrary } from './components/ProjectLibrary';
 import { SaveAsDialog } from './components/SaveAsDialog';
 import { ShortcutGuide } from './components/ShortcutGuide';
+import { UiScaleControl } from './components/UiScaleControl';
 import { ViewportToolbar } from './components/ViewportToolbar';
 import {
   desktopErrorMessage,
@@ -30,6 +31,15 @@ import { downloadBlob } from './export';
 import { clamp, formatTime, sanitizeFilename } from './format';
 import { formatTensionValue } from './tension';
 import { applyTheme, loadTheme, nextTheme, persistTheme, type Theme } from './theme';
+import {
+  DEFAULT_UI_SCALE,
+  applyUiScale,
+  loadUiScale,
+  nextUiScale,
+  normalizeUiScale,
+  persistUiScale,
+  type UiScale,
+} from './uiScale';
 import {
   applyLanguage,
   displayMetricLabel,
@@ -363,6 +373,8 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
   const [guideOpen, setGuideOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(() => initialTheme ?? loadTheme());
   const [language, setLanguage] = useState<Language>(() => loadLanguage());
+  const [uiScale, setUiScale] = useState<UiScale>(() => loadUiScale());
+  const uiScaleRef = useRef<UiScale>(uiScale);
   // Snapping starts locked (1s grid by default) on every fresh page load; unlocking is session-only.
   const [snapLocked, setSnapLocked] = useState(DEFAULT_SNAP_LOCKED);
   setActiveLanguage(language);
@@ -375,6 +387,24 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
   useEffect(() => {
     applyLanguage(language);
   }, [language]);
+
+  useEffect(() => {
+    applyUiScale(uiScale);
+  }, [uiScale]);
+
+  const changeUiScale = useCallback((next: UiScale) => {
+    const normalized = normalizeUiScale(next);
+    uiScaleRef.current = normalized;
+    persistUiScale(normalized);
+    setUiScale(normalized);
+  }, []);
+
+  const stepUiScale = useCallback(
+    (direction: -1 | 1) => {
+      changeUiScale(nextUiScale(uiScaleRef.current, direction));
+    },
+    [changeUiScale],
+  );
 
   const toggleTheme = useCallback(() => {
     const next = nextTheme(theme);
@@ -1126,6 +1156,25 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
 
     function onKeyDown(event: KeyboardEvent) {
       if (exportOpen || saveAsOpen) return;
+      const mod = event.ctrlKey || event.metaKey;
+      const key = event.key.toLowerCase();
+      if (mod && !event.altKey) {
+        if (key === '=' || key === '+') {
+          event.preventDefault();
+          stepUiScale(1);
+          return;
+        }
+        if (key === '-' || key === '_') {
+          event.preventDefault();
+          stepUiScale(-1);
+          return;
+        }
+        if (key === '0') {
+          event.preventDefault();
+          changeUiScale(DEFAULT_UI_SCALE);
+          return;
+        }
+      }
       if (event.key === 'F1') {
         event.preventDefault();
         setGuideOpen(true);
@@ -1133,8 +1182,6 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       }
       if (guideOpen) return;
       if (isEditableTarget(event.target)) return;
-      const mod = event.ctrlKey || event.metaKey;
-      const key = event.key.toLowerCase();
       if (mod && key === 'z') {
         event.preventDefault();
         if (event.shiftKey) redo();
@@ -1180,6 +1227,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    changeUiScale,
     deleteSelected,
     exportOpen,
     guideOpen,
@@ -1189,6 +1237,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     saveProjectAction,
     select,
     splitSelected,
+    stepUiScale,
     undo,
   ]);
 
@@ -1223,6 +1272,8 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
         onboarding={desktopRoute === 'onboarding'}
         t={t}
         language={language}
+        uiScale={uiScale}
+        onUiScaleChange={changeUiScale}
         theme={theme}
         onToggleTheme={toggleTheme}
         onToggleLanguage={toggleLanguage}
@@ -1332,6 +1383,25 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
                 disabled={zoomLocked || zoom <= ZOOM_MIN}
               />
               <MenuItem label={t('重置为 100%')} onClick={() => applyZoom(100)} disabled={zoomLocked} />
+              <div className="menu-sep" />
+              <MenuItem
+                label={t('放大界面')}
+                shortcut="Ctrl+="
+                onClick={() => stepUiScale(1)}
+                disabled={nextUiScale(uiScale, 1) === uiScale}
+              />
+              <MenuItem
+                label={t('缩小界面')}
+                shortcut="Ctrl+-"
+                onClick={() => stepUiScale(-1)}
+                disabled={nextUiScale(uiScale, -1) === uiScale}
+              />
+              <MenuItem
+                label={t('重置界面为 100%')}
+                shortcut="Ctrl+0"
+                onClick={() => changeUiScale(DEFAULT_UI_SCALE)}
+                disabled={uiScale === DEFAULT_UI_SCALE}
+              />
               <div className="menu-sep" />
               <MenuItem
                 label={theme === 'light' ? t('切换深色主题') : t('切换浅色主题')}
@@ -1472,6 +1542,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
           <span className="toolbar-hint">
             {snapLocked ? t('拖动 · Shift+拖动 · 吸附已锁定') : t('拖动 · Shift+拖动 · Alt 临时吸附')}
           </span>
+          <UiScaleControl t={t} uiScale={uiScale} onChange={changeUiScale} />
           <button
             type="button"
             className="btn btn-ghost btn-toolbar language-toggle"

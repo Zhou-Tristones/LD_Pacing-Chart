@@ -47,6 +47,14 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
   {
+    title: '界面与视图',
+    items: [
+      { keys: [['Ctrl', '=']], description: '放大界面整体缩放比例（不改变布局）' },
+      { keys: [['Ctrl', '-']], description: '缩小界面整体缩放比例（不改变布局）' },
+      { keys: [['Ctrl', '0']], description: '重置界面缩放为 100%' },
+    ],
+  },
+  {
     title: '菜单、对话框与通用',
     items: [
       { keys: [['F1']], description: '打开操作指南' },
@@ -58,6 +66,6 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
 ];
 
 export const SHORTCUT_FOOTNOTES = [
-  '输入框、文本域、下拉框或可编辑区域聚焦时，全局快捷键不会触发；Esc 会取消当前输入草稿。',
+  '输入框、文本域、下拉框或可编辑区域聚焦时，除界面缩放（Ctrl+= / Ctrl+- / Ctrl+0）外，全局快捷键不会触发；Esc 会取消当前输入草稿。',
   'macOS 上 Ctrl 对应 ⌘ 键。',
 ];

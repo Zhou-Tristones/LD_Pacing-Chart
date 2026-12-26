@@ -5257,3 +5257,81 @@ kbd {
     border-bottom: 1px solid var(--line);
   }
 }
+
+/* UI scaling: zoom the shell while inverse viewport units keep it pinned to the window. */
+html {
+  --ui-scale: 1;
+  --ui-w: 100vw;
+  --ui-h: 100vh;
+}
+
+.app-shell {
+  zoom: var(--ui-scale, 1);
+  width: var(--ui-w, 100vw);
+  height: var(--ui-h, 100vh);
+  min-height: 0;
+}
+
+.modal {
+  max-height: calc(var(--ui-h, 100vh) - 48px);
+}
+
+.toast {
+  max-width: min(520px, calc(var(--ui-w, 100vw) - 40px));
+}
+
+.library-dialog {
+  width: min(450px, calc(var(--ui-w, 100vw) - 32px));
+}
+
+.save-as-dialog {
+  width: min(480px, calc(var(--ui-w, 100vw) - 32px));
+}
+
+.ui-scale-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.ui-scale-caption {
+  font-family: var(--mono-font);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ui-scale-select {
+  height: 27px;
+  padding: 0 7px;
+  font-family: var(--mono-font);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  background: var(--input-bg);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.ui-scale-select:hover:not(:disabled),
+.ui-scale-select:focus-visible {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.library-topbar-controls .ui-scale-select {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 2px;
+}
+
+@media (max-width: 1180px) {
+  .ui-scale-caption {
+    display: none;
+  }
+}
