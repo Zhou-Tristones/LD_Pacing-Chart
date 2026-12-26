@@ -3,16 +3,27 @@ import { DEFAULT_ENEMY_PRESETS, ENEMY_NAME_MAX_LENGTH, findEnemyPresetIndex } fr
 import { newId } from './ids';
 import {
   COLORS,
+  DEFAULT_SNAP_MS,
   MIN_BEAT_MS,
   MIN_DURATION_MS,
   MIN_ENV_MS,
   MIN_POINT_GAP_MS,
   TENSION_STYLE_LIMITS,
-  gridStepMs,
+  isSnapStepMs,
 } from './layout';
+import {
+  boundaryBeatsAt,
+  defaultOwnerBeatIdAt,
+  isPointLocked,
+  isTimeInLockedBeat,
+  normalizePointOwnerForProject,
+  resolvePointOwnerBeatId,
+  wouldPointBeLockedAt,
+} from './ownership';
 import {
   DEFAULT_TENSION_LABEL,
   TENSION_MAX,
+  normalizePointLabel,
   normalizeTensionLabel,
   normalizePointEvent,
   roundTensionValue,
@@ -23,6 +34,7 @@ import type {
   EnemyTag,
   EnvSegment,
   Project,
+  SnapStepMs,
   TensionPoint,
   TensionStyleKey,
 } from './types';
@@ -41,14 +53,17 @@ export function cloneProject(project: Project): Project {
 export function updateProject(project: Project, mutate: (draft: Project) => void): Project {
   const next = cloneProject(project);
   mutate(next);
+  normalizePointOwnerForProject(next);
   return next;
 }
 
 export function updateBeat(project: Project, beatId: string, mutate: (beat: Beat) => void): Project {
   const idx = project.beats.findIndex((b) => b.id === beatId);
   if (idx < 0) return project;
+  if (project.beats[idx].locked) return project;
   const next = cloneProject(project);
   mutate(next.beats[idx]);
+  normalizePointOwnerForProject(next);
   return next;
 }
 
@@ -75,6 +90,14 @@ export function setTensionStyle(project: Project, key: TensionStyleKey, value: n
   });
 }
 
+/** Change the time-grid snap step shared by every time drag gesture. */
+export function setSnapMs(project: Project, snapMs: SnapStepMs): Project {
+  if (!isSnapStepMs(snapMs) || project.snapMs === snapMs) return project;
+  return updateProject(project, (draft) => {
+    draft.snapMs = snapMs;
+  });
+}
+
 /** Rename the emotion metric. Curve points and style values stay untouched. */
 export function setTensionLabel(project: Project, rawLabel: string): Project {
   const label = normalizeTensionLabel(rawLabel);
@@ -84,19 +107,264 @@ export function setTensionLabel(project: Project, rawLabel: string): Project {
   });
 }
 
+function blankUndecidedBeat(startMs: number, endMs: number): Beat {
+  return {
+    id: newId('beat'),
+    startMs,
+    endMs,
+    kind: 'undecided',
+    label: '',
+    labelLayout: 'auto',
+    enemies: [],
+  };
+}
+
+/** Minimum duration for a Beat. Undecided placeholders may collapse all the way to zero. */
+export function minBeatDuration(beat: Pick<Beat, 'kind'>): number {
+  return beat.kind === 'undecided' ? 0 : MIN_BEAT_MS;
+}
+
+/**
+ * Drop zero-length undecided Beats after a drag preview reaches its final state. A placeholder
+ * shrinks out of the timeline when a neighbouring Beat covers it completely.
+ */
+export function removeCollapsedUndecidedBeats(project: Project): Project {
+  const collapsed = (beat: Beat) => beat.kind === 'undecided' && beat.endMs <= beat.startMs;
+  if (!project.beats.some(collapsed)) return project;
+  const next = cloneProject(project);
+  next.beats = next.beats.filter((beat) => !collapsed(beat));
+  if (next.beats.length === 0) return project;
+  normalizePointOwnerForProject(next);
+  return next;
+}
+
+export interface PendingBeatDragResult {
+  project: Project;
+  pendingBeatId: string | null;
+}
+
+/**
+ * Shift-dragging a decided Beat boundary creates an undecided placeholder that grows from
+ * the boundary. The anchor Beat keeps its content; fully covered Beats disappear, a partly
+ * covered Beat is trimmed, and the total duration / environment bands stay untouched.
+ * A locked Beat on the growing side stops the placeholder at its border.
+ */
+export function createPendingBeatByDrag(
+  project: Project,
+  boundaryIndex: number,
+  targetMs: number,
+): PendingBeatDragResult {
+  const beats = project.beats;
+  if (boundaryIndex <= 0 || boundaryIndex >= beats.length) {
+    return { project, pendingBeatId: null };
+  }
+  const leftAnchorBeat = beats[boundaryIndex - 1];
+  const rightAnchorBeat = beats[boundaryIndex];
+  if (leftAnchorBeat.kind === 'undecided' || rightAnchorBeat.kind === 'undecided') {
+    return { project, pendingBeatId: null };
+  }
+  if (!Number.isFinite(targetMs)) return { project, pendingBeatId: null };
+  const anchorMs = rightAnchorBeat.startMs;
+  const requested = Math.round(targetMs);
+  if (requested === anchorMs) return { project, pendingBeatId: null };
+
+  if (requested > anchorMs) {
+    let maxAllowed = project.durationMs;
+    for (let i = boundaryIndex; i < beats.length; i++) {
+      if (beats[i].locked) {
+        maxAllowed = beats[i].startMs;
+        break;
+      }
+    }
+    const t = clamp(requested, anchorMs, maxAllowed);
+    if (t <= anchorMs) return { project, pendingBeatId: null };
+    const next = cloneProject(project);
+    let removeEnd = boundaryIndex;
+    while (removeEnd < next.beats.length && next.beats[removeEnd].endMs <= t) {
+      removeEnd++;
+    }
+    if (removeEnd < next.beats.length && next.beats[removeEnd].startMs < t) {
+      next.beats[removeEnd].startMs = t;
+    }
+    next.beats.splice(boundaryIndex, removeEnd - boundaryIndex);
+    const pending = blankUndecidedBeat(anchorMs, t);
+    next.beats.splice(boundaryIndex, 0, pending);
+    normalizePointOwnerForProject(next);
+    return { project: next, pendingBeatId: pending.id };
+  }
+
+  let minAllowed = 0;
+  for (let i = boundaryIndex - 1; i >= 0; i--) {
+    if (beats[i].locked) {
+      minAllowed = beats[i].endMs;
+      break;
+    }
+  }
+  const t = clamp(requested, minAllowed, anchorMs);
+  if (t >= anchorMs) return { project, pendingBeatId: null };
+  const next = cloneProject(project);
+  const coveredLast = boundaryIndex - 1;
+  let keptLast = coveredLast;
+  while (keptLast >= 0 && next.beats[keptLast].startMs >= t) {
+    keptLast--;
+  }
+  if (keptLast >= 0 && next.beats[keptLast].endMs > t) {
+    next.beats[keptLast].endMs = t;
+  }
+  next.beats.splice(keptLast + 1, coveredLast - keptLast);
+  const pending = blankUndecidedBeat(t, anchorMs);
+  next.beats.splice(keptLast + 1, 0, pending);
+  normalizePointOwnerForProject(next);
+  return { project: next, pendingBeatId: pending.id };
+}
+
+/** Lock or unlock one Beat without changing geometry, duration or environment segments. */
+export function setBeatLocked(project: Project, beatId: string, locked: boolean): Project {
+  const source = project.beats.find((b) => b.id === beatId);
+  if (!source || source.kind === 'undecided') return project;
+  if ((source.locked === true) === locked) return project;
+  const next = cloneProject(project);
+  const target = next.beats.find((b) => b.id === beatId);
+  if (!target) return project;
+  if (locked) target.locked = true;
+  else delete target.locked;
+  normalizePointOwnerForProject(next);
+  return next;
+}
+
+/**
+ * Translate a locked Beat as a rigid block. The leading edge may only slide into an
+ * adjacent undecided Beat; the trailing edge either consumes part of that buffer or
+ * leaves a fresh undecided buffer behind. A trailing locked Beat may also be dragged
+ * right past the old duration, and a locked Beat followed only by a trailing undecided
+ * Beat may keep moving right after consuming that buffer: the level and final
+ * environment segment grow and the new space in front of the locked Beat becomes an
+ * undecided Beat. Owned control points travel with the Beat.
+ */
+export function moveLockedBeat(project: Project, beatId: string, deltaMs: number): Project {
+  const idx = project.beats.findIndex((b) => b.id === beatId);
+  if (idx < 0) return project;
+  const source = project.beats[idx];
+  if (!source.locked || source.kind === 'undecided') return project;
+  let delta = Math.round(deltaMs);
+  if (delta === 0 || !Number.isFinite(delta)) return project;
+  const start = source.startMs;
+  const end = source.endMs;
+  const left = project.beats[idx - 1];
+  const right = project.beats[idx + 1];
+  const isTrailing = idx === project.beats.length - 1 && end === project.durationMs;
+  const rightIsTrailingBuffer =
+    right?.kind === 'undecided' &&
+    idx + 1 === project.beats.length - 1 &&
+    right.endMs === project.durationMs;
+  if (delta > 0) {
+    if (right) {
+      if (right.kind !== 'undecided') return project;
+      if (!rightIsTrailingBuffer) {
+        delta = Math.min(delta, right.endMs - right.startMs);
+      }
+    } else if (!isTrailing) {
+      return project;
+    }
+  } else {
+    if (!left || left.kind !== 'undecided') return project;
+    delta = Math.max(delta, -(left.endMs - left.startMs));
+  }
+  if (delta === 0) return project;
+
+  const ownerByPoint = new Map(
+    project.tension.points.map((point) => [point.id, resolvePointOwnerBeatId(project, point)]),
+  );
+  const foreign = project.tension.points.filter((point) => ownerByPoint.get(point.id) !== beatId);
+  if (delta > 0) {
+    for (const point of foreign) {
+      if (point.t >= end) delta = Math.min(delta, Math.max(0, point.t - end - 1));
+    }
+  } else {
+    const move = -delta;
+    let maxMove = move;
+    for (const point of foreign) {
+      if (point.t <= start) maxMove = Math.min(maxMove, start - point.t - 1);
+    }
+    delta = -Math.max(0, maxMove);
+  }
+  if (delta === 0) return project;
+
+  const next = cloneProject(project);
+  const target = next.beats[idx];
+  if (delta > 0) {
+    if (right) {
+      // Shrink the trailing undecided Beat from its left edge. Once a trailing
+      // buffer is fully consumed, any extra movement grows the level instead.
+      const buffer = right.endMs - right.startMs;
+      const shrink = Math.min(delta, buffer);
+      next.beats[idx + 1].startMs += shrink;
+      if (delta > buffer) {
+        const newDuration = project.durationMs + (delta - buffer);
+        next.durationMs = newDuration;
+        next.environments[next.environments.length - 1].endMs = newDuration;
+      }
+    } else {
+      // Trailing locked Beat: extend the level and final environment segment.
+      const newDuration = end + delta;
+      next.durationMs = newDuration;
+      next.environments[next.environments.length - 1].endMs = newDuration;
+    }
+    if (left && left.kind === 'undecided') {
+      next.beats[idx - 1].endMs += delta;
+    } else {
+      next.beats.splice(idx, 0, blankUndecidedBeat(start, start + delta));
+    }
+  } else {
+    // Shrink the leading undecided Beat from its right edge.
+    next.beats[idx - 1].endMs += delta;
+    if (right && right.kind === 'undecided') {
+      next.beats[idx + 1].startMs += delta;
+    } else {
+      next.beats.splice(idx + 1, 0, blankUndecidedBeat(end + delta, end));
+    }
+  }
+  target.startMs += delta;
+  target.endMs += delta;
+  for (const point of next.tension.points) {
+    if (ownerByPoint.get(point.id) === beatId) point.t += delta;
+  }
+  next.beats = next.beats.filter((beat) => !(beat.kind === 'undecided' && beat.endMs <= beat.startMs));
+  if (next.beats.length === 0) return project;
+  normalizePointOwnerForProject(next);
+  return next;
+}
+
 /** Move the shared boundary between beats[boundaryIndex - 1] and beats[boundaryIndex]. */
-export function moveBeatBoundary(project: Project, boundaryIndex: number, timeMs: number): Project {
+export function moveBeatBoundary(
+  project: Project,
+  boundaryIndex: number,
+  timeMs: number,
+  collapse = true,
+): Project {
   const beats = project.beats;
   if (boundaryIndex <= 0 || boundaryIndex >= beats.length) return project;
   const prev = beats[boundaryIndex - 1];
   const nextBeat = beats[boundaryIndex];
-  const min = prev.startMs + MIN_BEAT_MS;
-  const max = nextBeat.endMs - MIN_BEAT_MS;
+  if (prev.locked || nextBeat.locked) return project;
+  const min = prev.startMs + minBeatDuration(prev);
+  const max = nextBeat.endMs - minBeatDuration(nextBeat);
   const t = clamp(Math.round(timeMs), min, Math.max(min, max));
   if (t === prev.endMs && t === nextBeat.startMs) return project;
   const next = cloneProject(project);
   next.beats[boundaryIndex - 1].endMs = t;
   next.beats[boundaryIndex].startMs = t;
+  if (collapse) {
+    next.beats = next.beats.filter(
+      (beat, index) =>
+        !(
+          beat.kind === 'undecided' &&
+          beat.endMs <= beat.startMs &&
+          (index === boundaryIndex - 1 || index === boundaryIndex)
+        ),
+    );
+  }
+  normalizePointOwnerForProject(next);
   return next;
 }
 
@@ -123,8 +391,10 @@ export function splitBeat(
   const idx = project.beats.findIndex((b) => b.id === beatId);
   if (idx < 0) return null;
   const beat = project.beats[idx];
+  if (beat.locked) return null;
   const at = Math.round(atMs);
-  if (at - beat.startMs < MIN_BEAT_MS || beat.endMs - at < MIN_BEAT_MS) return null;
+  const minSide = beat.kind === 'undecided' ? 1 : MIN_BEAT_MS;
+  if (at - beat.startMs < minSide || beat.endMs - at < minSide) return null;
   const next = cloneProject(project);
   const target = next.beats[idx];
   const right: Beat = {
@@ -136,9 +406,10 @@ export function splitBeat(
     labelLayout: target.labelLayout,
     enemies: [],
   };
-  if (target.color) right.color = target.color;
+  if (target.kind !== 'undecided' && target.color) right.color = target.color;
   target.endMs = at;
   next.beats.splice(idx + 1, 0, right);
+  normalizePointOwnerForProject(next);
   return { project: next, newBeatId: right.id };
 }
 
@@ -158,22 +429,42 @@ export function splitEnv(
     id: newId('env'),
     startMs: at,
     endMs: target.endMs,
+    kind: target.kind,
     label: target.label,
-    color: target.color,
   };
+  if (target.kind !== 'undecided' && target.color) right.color = target.color;
   target.endMs = at;
   next.environments.splice(idx + 1, 0, right);
   return { project: next, newEnvId: right.id };
+}
+
+/**
+ * When a placeholder Beat is merged with a decided neighbour, the surviving Beat
+ * takes the decided type (and its explicit colour, if any) so a merge never turns a
+ * real segment back into a placeholder. Two placeholders stay a placeholder.
+ */
+function inheritMergeKind(survivor: Beat, absorbed: Beat): void {
+  if (survivor.kind === 'undecided' && absorbed.kind !== 'undecided') {
+    survivor.kind = absorbed.kind;
+    if (absorbed.color) survivor.color = absorbed.color;
+    else delete survivor.color;
+    return;
+  }
+  if (survivor.kind === 'undecided') delete survivor.color;
 }
 
 /** Merge a beat into its left neighbour (extends the left beat to the right). */
 export function mergeBeatLeft(project: Project, beatId: string): Project {
   const idx = project.beats.findIndex((b) => b.id === beatId);
   if (idx <= 0) return project;
+  if (project.beats[idx].locked || project.beats[idx - 1].locked) return project;
   const next = cloneProject(project);
   const beat = next.beats[idx];
-  next.beats[idx - 1].endMs = beat.endMs;
+  const left = next.beats[idx - 1];
+  left.endMs = beat.endMs;
+  inheritMergeKind(left, beat);
   next.beats.splice(idx, 1);
+  normalizePointOwnerForProject(next);
   return next;
 }
 
@@ -181,18 +472,85 @@ export function mergeBeatLeft(project: Project, beatId: string): Project {
 export function mergeBeatRight(project: Project, beatId: string): Project {
   const idx = project.beats.findIndex((b) => b.id === beatId);
   if (idx < 0 || idx >= project.beats.length - 1) return project;
+  if (project.beats[idx].locked || project.beats[idx + 1].locked) return project;
   const next = cloneProject(project);
   const beat = next.beats[idx];
-  next.beats[idx + 1].startMs = beat.startMs;
+  const right = next.beats[idx + 1];
+  right.startMs = beat.startMs;
+  inheritMergeKind(right, beat);
   next.beats.splice(idx, 1);
+  normalizePointOwnerForProject(next);
   return next;
 }
 
-/** Delete-key semantics: merge into left when possible, otherwise into right. */
-export function removeBeat(project: Project, beatId: string): Project {
+export interface BeatDeleteResult {
+  project: Project;
+  /** The Beat that should stay selected after the delete/merge. */
+  survivorId: string;
+}
+
+/**
+ * Delete-key semantics: clear the Beat into an undecided placeholder without
+ * removing its time range. When an adjacent Beat is already undecided, merge
+ * into that neighbour instead (preferring the left one when both sides are
+ * placeholders). Only an already blank placeholder with no placeholder
+ * neighbour is a no-op.
+ */
+export function deleteBeat(project: Project, beatId: string): BeatDeleteResult | null {
   const idx = project.beats.findIndex((b) => b.id === beatId);
-  if (idx < 0 || project.beats.length <= 1) return project;
-  return idx > 0 ? mergeBeatLeft(project, beatId) : mergeBeatRight(project, beatId);
+  if (idx < 0) return null;
+  const current = project.beats[idx];
+  if (current.locked) return null;
+  const left = project.beats[idx - 1];
+  const right = project.beats[idx + 1];
+  const mergeLeft = left?.kind === 'undecided';
+  const mergeRight = right?.kind === 'undecided';
+  const alreadyBlank =
+    current.kind === 'undecided' &&
+    current.label === '' &&
+    current.labelLayout === 'auto' &&
+    current.enemies.length === 0 &&
+    !current.color &&
+    !current.note;
+  if (alreadyBlank && !mergeLeft && !mergeRight) return null;
+
+  const cleared = cloneProject(project);
+  const target = cleared.beats[idx];
+  target.kind = 'undecided';
+  target.label = '';
+  target.labelLayout = 'auto';
+  target.enemies = [];
+  delete target.color;
+  delete target.note;
+
+  if (mergeLeft && left) {
+    let next = mergeBeatLeft(cleared, beatId);
+    if (mergeRight && right) next = mergeBeatLeft(next, right.id);
+    normalizePointOwnerForProject(next);
+    return { project: next, survivorId: left.id };
+  }
+  if (mergeRight && right) {
+    const next = mergeBeatRight(cleared, beatId);
+    normalizePointOwnerForProject(next);
+    return { project: next, survivorId: right.id };
+  }
+  normalizePointOwnerForProject(cleared);
+  return { project: cleared, survivorId: beatId };
+}
+
+/**
+ * When a placeholder environment band is merged with a decided neighbour, the
+ * survivor takes the decided kind (and its colour, if any). Two placeholders stay
+ * placeholders, mirroring Beat merges.
+ */
+function inheritEnvMergeKind(survivor: EnvSegment, absorbed: EnvSegment): void {
+  if (survivor.kind === 'undecided' && absorbed.kind !== 'undecided') {
+    survivor.kind = absorbed.kind;
+    if (absorbed.color) survivor.color = absorbed.color;
+    else delete survivor.color;
+    return;
+  }
+  if (survivor.kind === 'undecided') delete survivor.color;
 }
 
 export function mergeEnvLeft(project: Project, envId: string): Project {
@@ -200,7 +558,9 @@ export function mergeEnvLeft(project: Project, envId: string): Project {
   if (idx <= 0) return project;
   const next = cloneProject(project);
   const env = next.environments[idx];
-  next.environments[idx - 1].endMs = env.endMs;
+  const left = next.environments[idx - 1];
+  left.endMs = env.endMs;
+  inheritEnvMergeKind(left, env);
   next.environments.splice(idx, 1);
   return next;
 }
@@ -210,15 +570,52 @@ export function mergeEnvRight(project: Project, envId: string): Project {
   if (idx < 0 || idx >= project.environments.length - 1) return project;
   const next = cloneProject(project);
   const env = next.environments[idx];
-  next.environments[idx + 1].startMs = env.startMs;
+  const right = next.environments[idx + 1];
+  right.startMs = env.startMs;
+  inheritEnvMergeKind(right, env);
   next.environments.splice(idx, 1);
   return next;
 }
 
-export function removeEnv(project: Project, envId: string): Project {
+export interface EnvDeleteResult {
+  project: Project;
+  /** The environment band that should stay selected after the delete/merge. */
+  survivorId: string;
+}
+
+/**
+ * Delete-key semantics for environment bands: keep the time range and turn the
+ * band into a blank undecided placeholder. Adjacent undecided bands merge into the
+ * survivor (left side preferred when both neighbours are placeholders).
+ */
+export function deleteEnv(project: Project, envId: string): EnvDeleteResult | null {
   const idx = project.environments.findIndex((e) => e.id === envId);
-  if (idx < 0 || project.environments.length <= 1) return project;
-  return idx > 0 ? mergeEnvLeft(project, envId) : mergeEnvRight(project, envId);
+  if (idx < 0) return null;
+  const current = project.environments[idx];
+  const left = project.environments[idx - 1];
+  const right = project.environments[idx + 1];
+  const mergeLeft = left?.kind === 'undecided';
+  const mergeRight = right?.kind === 'undecided';
+  const alreadyBlank =
+    current.kind === 'undecided' && current.label === '' && !current.color && !current.note;
+  if (alreadyBlank && !mergeLeft && !mergeRight) return null;
+
+  const cleared = cloneProject(project);
+  const target = cleared.environments[idx];
+  target.kind = 'undecided';
+  target.label = '';
+  delete target.color;
+  delete target.note;
+
+  if (mergeLeft && left) {
+    let next = mergeEnvLeft(cleared, envId);
+    if (mergeRight && right) next = mergeEnvLeft(next, right.id);
+    return { project: next, survivorId: left.id };
+  }
+  if (mergeRight && right) {
+    return { project: mergeEnvRight(cleared, envId), survivorId: right.id };
+  }
+  return { project: cleared, survivorId: envId };
 }
 
 function normalizeCount(count: number | undefined): number | undefined {
@@ -320,6 +717,7 @@ export function moveTensionPoint(project: Project, pointId: string, tMs: number,
   const idx = project.tension.points.findIndex((p) => p.id === pointId);
   if (idx < 0) return project;
   const pts = project.tension.points;
+  if (isPointLocked(project, pts[idx])) return project;
   const lower = idx === 0 ? 0 : pts[idx - 1].t + MIN_POINT_GAP_MS;
   const upper = idx === pts.length - 1 ? project.durationMs : pts[idx + 1].t - MIN_POINT_GAP_MS;
   let t: number;
@@ -330,11 +728,13 @@ export function moveTensionPoint(project: Project, pointId: string, tMs: number,
     const fallbackUpper = idx === pts.length - 1 ? project.durationMs : pts[idx + 1].t;
     t = clamp(Math.round(tMs), fallbackLower, fallbackUpper);
   }
+  if (wouldPointBeLockedAt(project, pts[idx], t)) return project;
   const nextV = roundTensionValue(clamp(v, 0, TENSION_MAX));
   if (t === pts[idx].t && nextV === pts[idx].v) return project;
   const next = cloneProject(project);
   next.tension.points[idx].t = t;
   next.tension.points[idx].v = nextV;
+  normalizePointOwnerForProject(next);
   return next;
 }
 
@@ -344,6 +744,7 @@ export function addTensionPoint(
   v: number,
 ): { project: Project; pointId: string } | null {
   const t = clamp(Math.round(tMs), 0, project.durationMs);
+  if (isTimeInLockedBeat(project, t)) return null;
   const existing = project.tension.points;
   if (existing.some((p) => Math.abs(p.t - t) < MIN_POINT_GAP_MS)) return null;
   const point: TensionPoint = { id: newId('pt'), t, v: roundTensionValue(clamp(v, 0, TENSION_MAX)) };
@@ -356,7 +757,8 @@ export function addTensionPoint(
 }
 
 export function removeTensionPoint(project: Project, pointId: string): Project {
-  if (!project.tension.points.some((p) => p.id === pointId)) return project;
+  const target = project.tension.points.find((p) => p.id === pointId);
+  if (!target || isPointLocked(project, target)) return project;
   const next = cloneProject(project);
   next.tension.points = next.tension.points.filter((p) => p.id !== pointId);
   return next;
@@ -366,6 +768,7 @@ export function removeTensionPoint(project: Project, pointId: string): Project {
 export function setTensionEvent(project: Project, pointId: string, rawEvent: string): Project {
   const point = project.tension.points.find((p) => p.id === pointId);
   if (!point) return project;
+  if (isPointLocked(project, point)) return project;
   const event = normalizePointEvent(rawEvent);
   if (event === (point.event ?? '')) return project;
   return updateProject(project, (draft) => {
@@ -373,6 +776,45 @@ export function setTensionEvent(project: Project, pointId: string, rawEvent: str
     if (!target) return;
     if (event) target.event = event;
     else delete target.event;
+  });
+}
+
+/** Set or clear the optional short label attached to one control point. */
+export function setTensionPointLabel(project: Project, pointId: string, rawLabel: string): Project {
+  const point = project.tension.points.find((p) => p.id === pointId);
+  if (!point) return project;
+  if (isPointLocked(project, point)) return project;
+  const label = normalizePointLabel(rawLabel);
+  if (label === (point.label ?? '')) return project;
+  return updateProject(project, (draft) => {
+    const target = draft.tension.points.find((p) => p.id === pointId);
+    if (!target) return;
+    if (label) target.label = label;
+    else delete target.label;
+  });
+}
+
+/**
+ * Manually assign a boundary control point to one of its two adjacent Beats.
+ * Points on the outer endpoints or inside a Beat cannot be re-assigned.
+ * A locked owner or a locked target blocks ownership changes.
+ */
+export function setPointOwner(project: Project, pointId: string, beatId: string): Project {
+  const point = project.tension.points.find((p) => p.id === pointId);
+  if (!point) return project;
+  const pair = boundaryBeatsAt(project, point.t);
+  if (!pair || (pair[0].id !== beatId && pair[1].id !== beatId)) return project;
+  const currentOwner = resolvePointOwnerBeatId(project, point);
+  if (currentOwner && project.beats.find((b) => b.id === currentOwner)?.locked) return project;
+  if (project.beats.find((b) => b.id === beatId)?.locked) return project;
+  const defaultId = defaultOwnerBeatIdAt(project, point.t);
+  const storedOwner = beatId === defaultId ? undefined : beatId;
+  if ((point.ownerBeatId ?? undefined) === storedOwner) return project;
+  return updateProject(project, (draft) => {
+    const target = draft.tension.points.find((p) => p.id === pointId);
+    if (!target) return;
+    if (storedOwner) target.ownerBeatId = storedOwner;
+    else delete target.ownerBeatId;
   });
 }
 
@@ -392,8 +834,12 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
   if (newDuration < MIN_DURATION_MS) throw new Error('总时长不能小于 1 秒');
 
   if (mode === 'scale') {
+    if (project.beats.some((b) => b.locked)) {
+      throw new Error('存在已锁定的 Beat，无法等比缩放总时长；请先解锁');
+    }
     let minDuration = MIN_DURATION_MS;
     for (const b of project.beats) {
+      if (b.kind === 'undecided') continue;
       const len = b.endMs - b.startMs;
       if (len > 0) minDuration = Math.max(minDuration, Math.ceil((MIN_BEAT_MS / len) * old));
     }
@@ -416,6 +862,8 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
     }
     next.beats[0].startMs = 0;
     next.beats[next.beats.length - 1].endMs = newDuration;
+    next.beats = next.beats.filter((beat) => !(beat.kind === 'undecided' && beat.endMs <= beat.startMs));
+    if (next.beats.length === 0) throw new Error('时长过短：缩放后没有可用的 Beat');
     for (const e of next.environments) {
       e.startMs = scale(e.startMs);
       e.endMs = scale(e.endMs);
@@ -423,7 +871,7 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
     next.environments[0].startMs = 0;
     next.environments[next.environments.length - 1].endMs = newDuration;
     for (let i = 1; i < next.beats.length; i++) {
-      if (next.beats[i].endMs - next.beats[i].startMs < MIN_BEAT_MS) {
+      if (next.beats[i].kind !== 'undecided' && next.beats[i].endMs - next.beats[i].startMs < MIN_BEAT_MS) {
         throw new Error('时长过短：缩放后有 beat 小于最小长度，请先合并分段');
       }
     }
@@ -436,15 +884,19 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
       next.tension.points.map((p) => ({ ...p, t: clamp(scale(p.t), 0, newDuration) })),
       newDuration,
     );
+    normalizePointOwnerForProject(next);
     return next;
   }
 
   // extend / shrink: only the final beat and final environment segment change.
   const lastBeat = project.beats[project.beats.length - 1];
   const lastEnv = project.environments[project.environments.length - 1];
+  if (lastBeat.locked) {
+    throw new Error('最后一个 Beat 已锁定，无法修改总时长；请先解锁');
+  }
   const minEnd = Math.max(
     MIN_DURATION_MS,
-    lastBeat.startMs + MIN_BEAT_MS,
+    lastBeat.startMs + minBeatDuration(lastBeat),
     lastEnv.startMs + MIN_ENV_MS,
   );
   if (newDuration < minEnd) {
@@ -454,6 +906,9 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
   next.durationMs = newDuration;
   next.beats[next.beats.length - 1].endMs = newDuration;
   next.environments[next.environments.length - 1].endMs = newDuration;
+  if (lastBeat.kind === 'undecided' && newDuration === lastBeat.startMs && next.beats.length > 1) {
+    next.beats.pop();
+  }
 
   const oldPts = next.tension.points;
   if (newDuration < old) {
@@ -461,28 +916,69 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
     const beyond = oldPts.filter((p) => p.t >= newDuration);
     if (beyond.length > 0) {
       const last = beyond[beyond.length - 1];
-      kept.push({ id: last.id, t: newDuration, v: last.v });
+      kept.push({ ...last, t: newDuration });
     }
     next.tension.points = normalizePointTimes(kept, newDuration);
   }
+  normalizePointOwnerForProject(next);
+  return next;
+}
+
+/**
+ * Extend the level by stretching a trailing undecided Beat, or by appending a new undecided
+ * Beat after the final Beat. Existing Beats and control points stay in place; the last
+ * environment segment grows so both bands keep covering the full timeline.
+ */
+export function extendDurationWithPendingBeat(project: Project, newDurationMs: number): Project {
+  if (!Number.isFinite(newDurationMs)) return project;
+  const newDuration = Math.round(newDurationMs);
+  if (newDuration <= project.durationMs) return project;
+  const next = cloneProject(project);
+  const oldDuration = project.durationMs;
+  const lastBeat = next.beats[next.beats.length - 1];
+  if (lastBeat && lastBeat.kind === 'undecided' && !lastBeat.locked) {
+    lastBeat.endMs = newDuration;
+  } else {
+    next.beats.push(blankUndecidedBeat(oldDuration, newDuration));
+  }
+  next.durationMs = newDuration;
+  next.environments[next.environments.length - 1].endMs = newDuration;
+  normalizePointOwnerForProject(next);
   return next;
 }
 
 export interface SnapOptions {
-  toleranceMs: number;
+  magnet?: boolean;
+  toleranceMs?: number;
   excludeBeatBoundaryIndex?: number;
   excludeEnvBoundaryIndex?: number;
   excludePointId?: string;
+  excludeBeatId?: string;
+  /** Upper bound for the grid result; defaults to the project duration. */
+  maxTimeMs?: number;
 }
 
 /**
- * Snap a raw time to the nearest timeline boundary, tension point, or grid line.
- * Returns the clamped raw time when nothing is within tolerance (or tolerance <= 0).
+ * Quantize a dragged end boundary to the project grid. End-boundary drags only grow the level,
+ * so targets at or below the current end are ignored.
  */
-export function snapTimeMs(rawMs: number, project: Project, opts: SnapOptions): number {
+export function snapEndExtensionMs(project: Project, rawMs: number): number {
+  if (!Number.isFinite(rawMs) || rawMs <= project.durationMs) return project.durationMs;
+  const snapped = Math.round(rawMs / project.snapMs) * project.snapMs;
+  return snapped > project.durationMs ? snapped : project.durationMs;
+}
+
+/**
+ * Quantize a time to the project's snap grid. With `magnet` enabled (Alt), a nearby timeline
+ * boundary or tension point within the pixel tolerance wins over the grid.
+ */
+export function snapTimeMs(rawMs: number, project: Project, opts: SnapOptions = {}): number {
   const d = project.durationMs;
-  const clampedRaw = clamp(rawMs, 0, d);
-  if (!(opts.toleranceMs > 0)) return clampedRaw;
+  const upper = opts.maxTimeMs ?? d;
+  const clampedRaw = clamp(rawMs, 0, upper);
+  const step = project.snapMs;
+  const gridTime = clamp(Math.round(clampedRaw / step) * step, 0, upper);
+  if (!opts.magnet || !(opts.toleranceMs && opts.toleranceMs > 0)) return gridTime;
   let best: number | null = null;
   let bestDist = Infinity;
   const consider = (time: number) => {
@@ -494,11 +990,17 @@ export function snapTimeMs(rawMs: number, project: Project, opts: SnapOptions): 
       bestDist = dist;
     }
   };
-  for (let i = 1; i < project.beats.length; i++) {
+  const excludedBeat = opts.excludeBeatId
+    ? project.beats.find((beat) => beat.id === opts.excludeBeatId)
+    : null;
+  for (let i = 0; i < project.beats.length; i++) {
     if (opts.excludeBeatBoundaryIndex === i) continue;
-    consider(project.beats[i].startMs);
+    const time = project.beats[i].startMs;
+    if (excludedBeat && (time === excludedBeat.startMs || time === excludedBeat.endMs)) continue;
+    consider(time);
   }
-  for (let i = 1; i < project.environments.length; i++) {
+  if (!(excludedBeat && excludedBeat.endMs === d)) consider(d);
+  for (let i = 0; i < project.environments.length; i++) {
     if (opts.excludeEnvBoundaryIndex === i) continue;
     consider(project.environments[i].startMs);
   }
@@ -506,11 +1008,8 @@ export function snapTimeMs(rawMs: number, project: Project, opts: SnapOptions): 
     if (opts.excludePointId === p.id) continue;
     consider(p.t);
   }
-  const grid = gridStepMs(d);
-  const gridTime = Math.round(clampedRaw / grid) * grid;
-  if (gridTime >= 0 && gridTime <= d) consider(gridTime);
   if (best !== null && bestDist <= opts.toleranceMs + 1e-6) return best;
-  return clampedRaw;
+  return gridTime;
 }
 
 const SAMPLE_BOUNDARIES = [
@@ -550,10 +1049,10 @@ export function makeSampleProject(): Project {
     enemies: spec.enemies.map((name, j) => ({ id: `enemy-${i + 1}-${j + 1}`, name })),
   }));
   const environments: EnvSegment[] = [
-    { id: 'env-1', startMs: 0, endMs: 49090, label: 'OUTDOOR', color: COLORS.outdoor },
-    { id: 'env-2', startMs: 49090, endMs: 163252, label: 'CAVE', color: COLORS.cave },
-    { id: 'env-3', startMs: 163252, endMs: 358469, label: 'OUTDOOR', color: COLORS.outdoor },
-    { id: 'env-4', startMs: 358469, endMs: 528000, label: 'CAVE', color: COLORS.cave },
+    { id: 'env-1', startMs: 0, endMs: 49090, kind: 'environment', label: 'OUTDOOR', color: COLORS.outdoor },
+    { id: 'env-2', startMs: 49090, endMs: 163252, kind: 'environment', label: 'CAVE', color: COLORS.cave },
+    { id: 'env-3', startMs: 163252, endMs: 358469, kind: 'environment', label: 'OUTDOOR', color: COLORS.outdoor },
+    { id: 'env-4', startMs: 358469, endMs: 528000, kind: 'environment', label: 'CAVE', color: COLORS.cave },
   ];
   const curve: Array<[number, number]> = [
     [0, 0.1],
@@ -582,9 +1081,10 @@ export function makeSampleProject(): Project {
     showMetricScale: true,
   };
   return {
-    version: 7,
+    version: 13,
     title: '关卡节奏示例',
     durationMs: 528000,
+    snapMs: DEFAULT_SNAP_MS,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],
     environments,
     beats,
@@ -606,11 +1106,12 @@ export function makeBlankProject(): Project {
   const p1 = newId('pt');
   const p2 = newId('pt');
   return {
-    version: 7,
+    version: 13,
     title: '未命名关卡',
     durationMs: 120000,
+    snapMs: DEFAULT_SNAP_MS,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],
-    environments: [{ id: envId, startMs: 0, endMs: 120000, label: 'OUTDOOR', color: COLORS.outdoor }],
+    environments: [{ id: envId, startMs: 0, endMs: 120000, kind: 'environment', label: 'OUTDOOR', color: COLORS.outdoor }],
     beats: [
       { id: ids[0], startMs: 0, endMs: 30000, kind: 'traversal', label: '', labelLayout: 'auto', enemies: [] },
       { id: ids[1], startMs: 30000, endMs: 60000, kind: 'combat', label: '', labelLayout: 'auto', enemies: [] },

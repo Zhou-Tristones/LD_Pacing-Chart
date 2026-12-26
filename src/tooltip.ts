@@ -1,5 +1,6 @@
 import { formatTime } from './format';
 import { formatTensionValue } from './tension';
+import { displayMetricLabel, translate, type Language } from './i18n';
 
 /** How long the pointer must rest on a control point before its details appear. */
 export const POINT_HOVER_DELAY_MS = 300;
@@ -43,21 +44,30 @@ export function wrapTooltipText(text: string, maxWidth: number, fontSize: number
   return lines.length ? lines : [''];
 }
 
-export function formatPointEventTooltip(event: string | undefined): string {
+export function formatPointEventTooltip(event: string | undefined, language: Language = 'zh'): string {
   const trimmed = event?.trim();
-  return `事件：${trimmed || '未设置'}`;
+  return translate(language, '事件：{event}', { event: trimmed || translate(language, '未设置') });
 }
 
-export function formatPointMetricTooltip(label: string, value: number): string {
-  return `${label}：${formatTensionValue(value)}`;
+export function formatPointMetricTooltip(label: string, value: number, language: Language = 'zh'): string {
+  const shownLabel = displayMetricLabel(language, label);
+  return language === 'en'
+    ? `${shownLabel}: ${formatTensionValue(value)}`
+    : `${shownLabel}：${formatTensionValue(value)}`;
 }
 
 /** Drag readout: current time plus the metric value before → after, with delta when it changed. */
-export function formatPointDragTip(timeMs: number, label: string, beforeValue: number, afterValue: number): string {
+export function formatPointDragTip(
+  timeMs: number,
+  label: string,
+  beforeValue: number,
+  afterValue: number,
+  language: Language = 'zh',
+): string {
   const before = formatTensionValue(beforeValue);
   const after = formatTensionValue(afterValue);
   const delta = Math.abs(afterValue - beforeValue);
   const sign = afterValue >= beforeValue ? '+' : '-';
   const change = delta >= 0.05 ? ` (${sign}${formatTensionValue(delta)})` : '';
-  return `${formatTime(timeMs)} · ${label} ${before} → ${after}${change}`;
+  return `${formatTime(timeMs)} · ${displayMetricLabel(language, label)} ${before} → ${after}${change}`;
 }

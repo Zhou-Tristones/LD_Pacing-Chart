@@ -3,6 +3,10 @@ import {
   addEnemyPreset,
   addEnemyTag,
   addTensionPoint,
+  createPendingBeatByDrag,
+  deleteBeat,
+  deleteEnv,
+  extendDurationWithPendingBeat,
   mergeBeatLeft,
   mergeBeatRight,
   mergeEnvLeft,
@@ -10,17 +14,21 @@ import {
   moveBeatBoundary,
   moveEnvBoundary,
   moveEnemyTag,
+  moveLockedBeat,
   moveTensionPoint,
   normalizePointTimes,
-  removeBeat,
   removeEnemyPreset,
   removeEnemyTag,
-  removeEnv,
   removeTensionPoint,
+  setBeatLocked,
   setDuration,
+  setPointOwner,
+  setSnapMs,
   setTensionEvent,
   setTensionLabel,
+  setTensionPointLabel,
   setTensionStyle,
+  snapEndExtensionMs,
   snapTimeMs,
   splitBeat,
   splitEnv,
@@ -30,8 +38,9 @@ import {
   makeBlankProject,
   makeSampleProject,
 } from './model';
-import { TENSION_STYLE_LIMITS } from './layout';
+import { TENSION_STYLE_LIMITS, magnetToleranceMs } from './layout';
 import { DEFAULT_ENEMY_PRESETS } from './enemies';
+import { isPointLocked } from './ownership';
 
 function must<T>(value: T | null | undefined): T {
   if (value == null) throw new Error('expected a non-null value');
@@ -41,7 +50,7 @@ function must<T>(value: T | null | undefined): T {
 describe('project factories', () => {
   it('builds the 13-beat reference sample', () => {
     const p = makeSampleProject();
-    expect(p.version).toBe(7);
+    expect(p.version).toBe(13);
     expect(p.durationMs).toBe(528000);
     expect(p.beats).toHaveLength(13);
     expect(p.environments).toHaveLength(4);
@@ -64,7 +73,7 @@ describe('project factories', () => {
 
   it('builds the blank template', () => {
     const p = makeBlankProject();
-    expect(p.version).toBe(7);
+    expect(p.version).toBe(13);
     expect(p.durationMs).toBe(120000);
     expect(p.beats.map((b) => [b.startMs, b.endMs])).toEqual([
       [0, 30000],
@@ -144,6 +153,46 @@ describe('beat and environment boundaries', () => {
     expect(moveBeatBoundary(p, 13, 1000)).toBe(p);
   });
 
+  it('lets a neighbouring Beat collapse an undecided Beat to zero and remove it', () => {
+    const rightPending = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[2].kind = 'undecided';
+      draft.beats[2].label = '';
+      draft.beats[2].enemies = [];
+    });
+    const rightCollapsed = moveBeatBoundary(rightPending, 2, 83338);
+    expect(rightCollapsed.beats.some((b) => b.id === 'beat-3')).toBe(false);
+    expect(rightCollapsed.beats.find((b) => b.id === 'beat-2')).toMatchObject({
+      startMs: 42811,
+      endMs: 83338,
+    });
+    expect(rightCollapsed.beats.find((b) => b.id === 'beat-4')?.startMs).toBe(83338);
+
+    const leftPending = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[1].kind = 'undecided';
+      draft.beats[1].label = '';
+      draft.beats[1].enemies = [];
+    });
+    const leftCollapsed = moveBeatBoundary(leftPending, 1, 70210);
+    expect(leftCollapsed.beats.some((b) => b.id === 'beat-2')).toBe(false);
+    expect(leftCollapsed.beats.find((b) => b.id === 'beat-1')?.endMs).toBe(70210);
+    expect(leftCollapsed.beats.find((b) => b.id === 'beat-3')?.startMs).toBe(70210);
+  });
+
+  it('keeps a zero-length undecided placeholder during a drag preview', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[2].kind = 'undecided';
+      draft.beats[2].label = '';
+      draft.beats[2].enemies = [];
+    });
+    const preview = moveBeatBoundary(p, 2, 83338, false);
+    expect(preview.beats.find((b) => b.id === 'beat-3')).toMatchObject({
+      startMs: 83338,
+      endMs: 83338,
+      kind: 'undecided',
+    });
+    expect(preview.beats.find((b) => b.id === 'beat-2')?.endMs).toBe(83338);
+  });
+
   it('moves and clamps environment boundaries', () => {
     const p = makeSampleProject();
     const next = moveEnvBoundary(p, 1, 60000);
@@ -184,6 +233,62 @@ describe('split and merge operations', () => {
     expect(res.project.beats[1].enemies).toHaveLength(3);
   });
 
+  it('keeps undecided beats as placeholders when splitting', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[0].kind = 'undecided';
+      delete draft.beats[0].color;
+    });
+    const res = must(splitBeat(p, 'beat-1', 30000));
+    expect(res.project.beats[0].kind).toBe('undecided');
+    expect(res.project.beats[1].kind).toBe('undecided');
+    expect('color' in res.project.beats[1]).toBe(false);
+  });
+
+  it('splits a tiny undecided Beat down to one millisecond per side', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[1].kind = 'undecided';
+      draft.beats[1].label = '';
+      draft.beats[1].enemies = [];
+      draft.beats[1].endMs = 42813;
+      draft.beats[2].startMs = 42813;
+    });
+    const res = must(splitBeat(p, 'beat-2', 42812));
+    expect(res.project.beats[1]).toMatchObject({ startMs: 42811, endMs: 42812, kind: 'undecided' });
+    expect(res.project.beats[2]).toMatchObject({ startMs: 42812, endMs: 42813, kind: 'undecided' });
+    expect(splitBeat(p, 'beat-2', 42811)).toBeNull();
+    expect(splitBeat(p, 'beat-2', 42813)).toBeNull();
+  });
+
+  it('prefers a decided kind when merging an undecided beat with a decided one', () => {
+    const coloredCombat = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[0].kind = 'undecided';
+      delete draft.beats[0].color;
+      draft.beats[1].color = '#123456';
+    });
+    const mergedLeft = mergeBeatLeft(coloredCombat, 'beat-2');
+    expect(mergedLeft.beats[0]).toMatchObject({ id: 'beat-1', kind: 'combat', endMs: 70210 });
+    expect(mergedLeft.beats[0].color).toBe('#123456');
+
+    const undecidedRight = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[0].color = '#222222';
+      draft.beats[1].kind = 'undecided';
+      delete draft.beats[1].color;
+    });
+    const mergedRight = mergeBeatRight(undecidedRight, 'beat-1');
+    expect(mergedRight.beats[0]).toMatchObject({ id: 'beat-2', kind: 'traversal', startMs: 0 });
+    expect(mergedRight.beats[0].color).toBe('#222222');
+
+    const twoPlaceholders = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[0].kind = 'undecided';
+      draft.beats[1].kind = 'undecided';
+      draft.beats[0].color = '#111111';
+      delete draft.beats[1].color;
+    });
+    const mergedPlaceholders = mergeBeatLeft(twoPlaceholders, 'beat-2');
+    expect(mergedPlaceholders.beats[0].kind).toBe('undecided');
+    expect('color' in mergedPlaceholders.beats[0]).toBe(false);
+  });
+
   it('refuses to split when either side would be too short', () => {
     const p = makeSampleProject();
     expect(splitBeat(p, 'beat-2', 42811 + 100)).toBeNull();
@@ -192,7 +297,9 @@ describe('split and merge operations', () => {
   });
 
   it('splits an environment segment and copies label and color', () => {
-    const p = makeSampleProject();
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.environments[0].note = '原始环境备注';
+    });
     const res = must(splitEnv(p, 'env-1', 20000));
     expect(res.project.environments).toHaveLength(5);
     expect(res.project.environments[0].endMs).toBe(20000);
@@ -203,11 +310,13 @@ describe('split and merge operations', () => {
       label: 'OUTDOOR',
       color: '#c1dafc',
     });
+    expect(res.project.environments[0].note).toBe('原始环境备注');
+    expect(res.project.environments[1].note).toBeUndefined();
     expect(splitEnv(p, 'env-1', 100)).toBeNull();
     expect(splitEnv(p, 'nope', 1000)).toBeNull();
   });
 
-  it('merges beats left, right and via removeBeat semantics', () => {
+  it('merges beats left and right; deleteBeat turns the beat into a blank placeholder', () => {
     const p = makeSampleProject();
     const left = mergeBeatLeft(p, 'beat-2');
     expect(left.beats).toHaveLength(12);
@@ -217,24 +326,193 @@ describe('split and merge operations', () => {
     expect(right.beats).toHaveLength(12);
     expect(right.beats[1].startMs).toBe(42811);
     expect(right.beats.some((b) => b.id === 'beat-2')).toBe(false);
-    const first = removeBeat(p, 'beat-1');
-    expect(first.beats).toHaveLength(12);
-    expect(first.beats[0].startMs).toBe(0);
-    expect(first.beats[0].id).toBe('beat-2');
-    const last = removeBeat(p, 'beat-13');
-    expect(last.beats).toHaveLength(12);
-    expect(last.beats[11].endMs).toBe(528000);
     expect(mergeBeatLeft(p, 'beat-1')).toBe(p);
     expect(mergeBeatRight(p, 'beat-13')).toBe(p);
+
+    const decorated = updateBeat(p, 'beat-2', (beat) => {
+      beat.kind = 'custom';
+      beat.label = '疾跑';
+      beat.labelLayout = 'vertical';
+      beat.color = '#123456';
+      beat.note = '测试备注';
+    });
+    const result = deleteBeat(decorated, 'beat-2');
+    expect(result).not.toBeNull();
+    const cleared = result!.project;
+    expect(result!.survivorId).toBe('beat-2');
+    expect(cleared.beats).toHaveLength(13);
+    expect(cleared.beats.map((b) => b.id)).toEqual(p.beats.map((b) => b.id));
+    expect(cleared.beats[1]).toMatchObject({
+      id: 'beat-2',
+      startMs: p.beats[1].startMs,
+      endMs: p.beats[1].endMs,
+      kind: 'undecided',
+      label: '',
+      labelLayout: 'auto',
+      enemies: [],
+    });
+    expect('color' in cleared.beats[1]).toBe(false);
+    expect(cleared.beats[1].note).toBeUndefined();
+    expect(cleared.environments).toEqual(p.environments);
+    expect(cleared.tension).toEqual(p.tension);
+    expect(cleared.enemyPresets).toEqual(p.enemyPresets);
+    expect(p.beats[1].kind).toBe('combat');
+    expect(deleteBeat(cleared, 'beat-2')).toBeNull();
+    expect(deleteBeat(p, 'missing')).toBeNull();
   });
 
-  it('keeps at least one beat and one environment segment', () => {
+  it('merges into a left undecided neighbour and keeps that placeholder content', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      const left = draft.beats[0];
+      left.kind = 'undecided';
+      delete left.color;
+      left.label = '左侧待定';
+      left.labelLayout = 'vertical';
+      left.note = '保留左侧备注';
+      left.enemies = [{ id: 'left-enemy', name: 'LEFT', count: 2 }];
+      draft.beats[1].kind = 'custom';
+      draft.beats[1].label = '将被清空';
+    });
+    const result = deleteBeat(p, 'beat-2');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('beat-1');
+    expect(result!.project.beats).toHaveLength(12);
+    expect(result!.project.beats[0]).toMatchObject({
+      id: 'beat-1',
+      startMs: 0,
+      endMs: 70210,
+      kind: 'undecided',
+      label: '左侧待定',
+      labelLayout: 'vertical',
+      note: '保留左侧备注',
+      enemies: [{ id: 'left-enemy', name: 'LEFT', count: 2 }],
+    });
+    expect('color' in result!.project.beats[0]).toBe(false);
+    expect(result!.project.beats.some((beat) => beat.id === 'beat-2')).toBe(false);
+    expect(result!.project.beats[1]).toMatchObject({ id: 'beat-3', startMs: 70210 });
+    expect(result!.project.durationMs).toBe(p.durationMs);
+    expect(result!.project.environments).toEqual(p.environments);
+    expect(result!.project.tension).toEqual(p.tension);
+    expect(result!.project.enemyPresets).toEqual(p.enemyPresets);
+  });
+
+  it('merges into a right undecided neighbour when the left side is decided', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      const right = draft.beats[2];
+      right.kind = 'undecided';
+      delete right.color;
+      right.label = '右侧待定';
+      right.labelLayout = 'vertical';
+      right.note = '保留右侧备注';
+      right.enemies = [{ id: 'right-enemy', name: 'RIGHT', count: 3 }];
+      draft.beats[1].kind = 'custom';
+      draft.beats[1].label = '将被清空';
+    });
+    const result = deleteBeat(p, 'beat-2');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('beat-3');
+    expect(result!.project.beats).toHaveLength(12);
+    expect(result!.project.beats[0]).toMatchObject({ id: 'beat-1', endMs: 42811, kind: 'traversal' });
+    expect(result!.project.beats[1]).toMatchObject({
+      id: 'beat-3',
+      startMs: 42811,
+      endMs: 83338,
+      kind: 'undecided',
+      label: '右侧待定',
+      labelLayout: 'vertical',
+      note: '保留右侧备注',
+      enemies: [{ id: 'right-enemy', name: 'RIGHT', count: 3 }],
+    });
+    expect('color' in result!.project.beats[1]).toBe(false);
+    expect(result!.project.beats.some((beat) => beat.id === 'beat-2')).toBe(false);
+    expect(result!.project.durationMs).toBe(p.durationMs);
+  });
+
+  it('merges both undecided neighbours into one placeholder, preferring the left content', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[0].kind = 'undecided';
+      delete draft.beats[0].color;
+      draft.beats[0].label = '左待定';
+      draft.beats[0].note = '左备注';
+      draft.beats[1].kind = 'undecided';
+      delete draft.beats[1].color;
+      draft.beats[1].label = '将删除';
+      draft.beats[1].note = '将被清空';
+      draft.beats[2].kind = 'undecided';
+      delete draft.beats[2].color;
+      draft.beats[2].label = '右待定';
+      draft.beats[2].note = '右备注';
+    });
+    const result = deleteBeat(p, 'beat-2');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('beat-1');
+    expect(result!.project.beats).toHaveLength(11);
+    expect(result!.project.beats[0]).toMatchObject({
+      id: 'beat-1',
+      startMs: 0,
+      endMs: 83338,
+      kind: 'undecided',
+      label: '左待定',
+      note: '左备注',
+      enemies: [],
+    });
+    expect('color' in result!.project.beats[0]).toBe(false);
+    expect(result!.project.beats.some((beat) => beat.id === 'beat-2' || beat.id === 'beat-3')).toBe(false);
+    expect(result!.project.beats[1]).toMatchObject({ id: 'beat-4', startMs: 83338 });
+    expect(result!.project.durationMs).toBe(p.durationMs);
+  });
+
+  it('merges an already blank placeholder when it touches another placeholder', () => {
+    const blanked = deleteBeat(makeSampleProject(), 'beat-2')!.project;
+    const withLeft = updateBeat(blanked, 'beat-1', (beat) => {
+      beat.kind = 'undecided';
+      delete beat.color;
+      beat.label = '左占位';
+    });
+    const result = deleteBeat(withLeft, 'beat-2');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('beat-1');
+    expect(result!.project.beats).toHaveLength(12);
+    expect(result!.project.beats[0]).toMatchObject({
+      id: 'beat-1',
+      startMs: 0,
+      endMs: 70210,
+      kind: 'undecided',
+      label: '左占位',
+    });
+    expect(result!.project.beats.some((beat) => beat.id === 'beat-2')).toBe(false);
+    expect(result!.project.durationMs).toBe(withLeft.durationMs);
+  });
+
+  it('turns a single beat and a single environment into placeholders', () => {
     const single = updateProject(makeSampleProject(), (p) => {
       p.beats = [{ ...p.beats[0], endMs: p.durationMs }];
       p.environments = [{ ...p.environments[0], endMs: p.durationMs }];
     });
-    expect(removeBeat(single, single.beats[0].id)).toBe(single);
-    expect(removeEnv(single, single.environments[0].id)).toBe(single);
+    const result = deleteBeat(single, single.beats[0].id);
+    expect(result).not.toBeNull();
+    const cleared = result!.project;
+    expect(cleared.beats).toHaveLength(1);
+    expect(cleared.beats[0]).toMatchObject({
+      id: single.beats[0].id,
+      startMs: 0,
+      endMs: single.durationMs,
+      kind: 'undecided',
+      label: '',
+      enemies: [],
+    });
+    const envResult = deleteEnv(single, single.environments[0].id);
+    expect(envResult).not.toBeNull();
+    expect(envResult!.survivorId).toBe(single.environments[0].id);
+    expect(envResult!.project.environments).toHaveLength(1);
+    expect(envResult!.project.environments[0]).toMatchObject({
+      id: single.environments[0].id,
+      startMs: 0,
+      endMs: single.durationMs,
+      kind: 'undecided',
+      label: '',
+    });
+    expect('color' in envResult!.project.environments[0]).toBe(false);
   });
 
   it('merges environments left and right', () => {
@@ -248,6 +526,197 @@ describe('split and merge operations', () => {
     expect(right.environments[1].label).toBe('OUTDOOR');
     expect(mergeEnvLeft(p, 'env-1')).toBe(p);
     expect(mergeEnvRight(p, 'env-4')).toBe(p);
+
+    const noted = updateProject(p, (draft) => {
+      draft.environments[0].note = '左侧备注';
+      draft.environments[1].note = '被并入左段的备注';
+      draft.environments[2].note = '被并入右段的备注';
+      draft.environments[3].note = '右侧备注';
+    });
+    expect(mergeEnvLeft(noted, 'env-2').environments[0].note).toBe('左侧备注');
+    expect(mergeEnvRight(noted, 'env-3').environments[2].note).toBe('右侧备注');
+  });
+
+  it('splits an undecided environment without copying a color', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      const env = draft.environments[0];
+      env.kind = 'undecided';
+      delete env.color;
+      env.label = '待定环境';
+    });
+    const res = must(splitEnv(p, 'env-1', 20000));
+    expect(res.project.environments[0]).toMatchObject({
+      id: 'env-1',
+      startMs: 0,
+      endMs: 20000,
+      kind: 'undecided',
+      label: '待定环境',
+    });
+    expect(res.project.environments[1]).toMatchObject({
+      id: res.newEnvId,
+      startMs: 20000,
+      endMs: 49090,
+      kind: 'undecided',
+      label: '待定环境',
+    });
+    expect('color' in res.project.environments[0]).toBe(false);
+    expect('color' in res.project.environments[1]).toBe(false);
+  });
+
+  it('deleteEnv clears an environment to a blank undecided placeholder', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.environments[1].label = '洞穴';
+      draft.environments[1].color = '#123456';
+      draft.environments[1].note = '待定备注';
+    });
+    const result = deleteEnv(p, 'env-2');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('env-2');
+    const cleared = result!.project;
+    expect(cleared.environments).toHaveLength(4);
+    expect(cleared.environments[1]).toMatchObject({
+      id: 'env-2',
+      startMs: 49090,
+      endMs: 163252,
+      kind: 'undecided',
+      label: '',
+    });
+    expect('color' in cleared.environments[1]).toBe(false);
+    expect('note' in cleared.environments[1]).toBe(false);
+    expect(cleared.beats).toEqual(p.beats);
+    expect(cleared.tension).toEqual(p.tension);
+    expect(p.environments[1]).toMatchObject({ kind: 'environment', label: '洞穴', color: '#123456' });
+    expect(deleteEnv(cleared, 'env-2')).toBeNull();
+    expect(deleteEnv(p, 'missing')).toBeNull();
+
+    const notedPlaceholder = updateProject(cleared, (draft) => {
+      draft.environments[1].note = '只有备注';
+    });
+    const clearedNote = deleteEnv(notedPlaceholder, 'env-2');
+    expect(clearedNote).not.toBeNull();
+    expect(clearedNote!.survivorId).toBe('env-2');
+    expect('note' in clearedNote!.project.environments[1]).toBe(false);
+  });
+
+  it('deleteEnv merges into a left undecided environment and keeps its content', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      const left = draft.environments[0];
+      left.kind = 'undecided';
+      delete left.color;
+      left.label = '左侧待定';
+      draft.environments[1].label = '将被清空';
+    });
+    const result = deleteEnv(p, 'env-2');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('env-1');
+    expect(result!.project.environments).toHaveLength(3);
+    expect(result!.project.environments[0]).toMatchObject({
+      id: 'env-1',
+      startMs: 0,
+      endMs: 163252,
+      kind: 'undecided',
+      label: '左侧待定',
+    });
+    expect('color' in result!.project.environments[0]).toBe(false);
+    expect(result!.project.environments.some((env) => env.id === 'env-2')).toBe(false);
+    expect(result!.project.environments[1]).toMatchObject({ id: 'env-3', startMs: 163252 });
+    expect(result!.project.beats).toEqual(p.beats);
+  });
+
+  it('deleteEnv merges into a right undecided environment when the left is decided', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      const right = draft.environments[3];
+      right.kind = 'undecided';
+      delete right.color;
+      right.label = '右侧待定';
+      draft.environments[2].label = '将被清空';
+    });
+    const result = deleteEnv(p, 'env-3');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('env-4');
+    expect(result!.project.environments).toHaveLength(3);
+    expect(result!.project.environments[2]).toMatchObject({
+      id: 'env-4',
+      startMs: 163252,
+      endMs: 528000,
+      kind: 'undecided',
+      label: '右侧待定',
+    });
+    expect('color' in result!.project.environments[2]).toBe(false);
+    expect(result!.project.environments.some((env) => env.id === 'env-3')).toBe(false);
+  });
+
+  it('merges both undecided environments into one placeholder, preferring the left', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      for (const index of [0, 1, 2]) {
+        draft.environments[index].kind = 'undecided';
+        delete draft.environments[index].color;
+      }
+      draft.environments[0].label = '左待定';
+      draft.environments[1].label = '将删除';
+      draft.environments[2].label = '右待定';
+    });
+    const result = deleteEnv(p, 'env-2');
+    expect(result).not.toBeNull();
+    expect(result!.survivorId).toBe('env-1');
+    expect(result!.project.environments).toHaveLength(2);
+    expect(result!.project.environments[0]).toMatchObject({
+      id: 'env-1',
+      startMs: 0,
+      endMs: 358469,
+      kind: 'undecided',
+      label: '左待定',
+    });
+    expect('color' in result!.project.environments[0]).toBe(false);
+    expect(result!.project.environments[1]).toMatchObject({ id: 'env-4', startMs: 358469 });
+  });
+
+  it('merging environments preserves a decided neighbour kind and explicit color', () => {
+    const left = updateProject(makeSampleProject(), (draft) => {
+      draft.environments[0].kind = 'undecided';
+      delete draft.environments[0].color;
+      draft.environments[0].label = '左待定';
+      draft.environments[1].color = '#123456';
+    });
+    const intoLeft = mergeEnvLeft(left, 'env-2');
+    expect(intoLeft.environments[0]).toMatchObject({
+      id: 'env-1',
+      endMs: 163252,
+      kind: 'environment',
+      label: '左待定',
+      color: '#123456',
+    });
+    expect(intoLeft.environments.some((env) => env.id === 'env-2')).toBe(false);
+
+    const right = updateProject(makeSampleProject(), (draft) => {
+      draft.environments[2].color = '#654321';
+      draft.environments[3].kind = 'undecided';
+      delete draft.environments[3].color;
+      draft.environments[3].label = '右待定';
+    });
+    const intoRight = mergeEnvRight(right, 'env-3');
+    expect(intoRight.environments[2]).toMatchObject({
+      id: 'env-4',
+      startMs: 163252,
+      kind: 'environment',
+      label: '右待定',
+      color: '#654321',
+    });
+    expect(intoRight.environments.some((env) => env.id === 'env-3')).toBe(false);
+
+    const twoPlaceholders = updateProject(makeSampleProject(), (draft) => {
+      draft.environments[0].kind = 'undecided';
+      delete draft.environments[0].color;
+      draft.environments[1].kind = 'undecided';
+      delete draft.environments[1].color;
+    });
+    const merged = mergeEnvLeft(twoPlaceholders, 'env-2');
+    expect(merged.environments[0]).toMatchObject({
+      id: 'env-1',
+      endMs: 163252,
+      kind: 'undecided',
+    });
+    expect('color' in merged.environments[0]).toBe(false);
   });
 });
 
@@ -393,6 +862,38 @@ describe('tension control points', () => {
     expect(tagged.tension.points[1].event).toBe('取得钥匙');
   });
 
+  it('sets, normalizes, caps and clears an optional label on one control point', () => {
+    const p = makeBlankProject();
+    const mid = p.tension.points[1];
+    const labeled = setTensionPointLabel(p, mid.id, '  Boss   登场  ');
+    expect(labeled.tension.points[1].label).toBe('Boss 登场');
+    expect(labeled.tension.points[0].label).toBeUndefined();
+    expect(setTensionPointLabel(labeled, mid.id, 'Boss 登场')).toBe(labeled);
+    expect(setTensionPointLabel(p, 'missing', 'x')).toBe(p);
+    expect(setTensionPointLabel(p, mid.id, '一'.repeat(50)).tension.points[1].label).toBe('一'.repeat(40));
+    const cleared = setTensionPointLabel(labeled, mid.id, '   ');
+    expect(cleared.tension.points[1].label).toBeUndefined();
+    expect('label' in cleared.tension.points[1]).toBe(false);
+    expect(setTensionPointLabel(cleared, mid.id, '')).toBe(cleared);
+    expect(p.tension.points[1].label).toBeUndefined();
+  });
+
+  it('keeps a point label through moves, normalization, cloning, scaling and extension', () => {
+    const p = makeBlankProject();
+    const mid = p.tension.points[1];
+    const labeled = setTensionPointLabel(p, mid.id, 'Boss 登场');
+    const moved = moveTensionPoint(labeled, mid.id, 70000, 4.2);
+    expect(moved.tension.points[1]).toMatchObject({ t: 70000, v: 4.2, label: 'Boss 登场' });
+    expect(normalizePointTimes(labeled.tension.points, 120000)[1].label).toBe('Boss 登场');
+    const added = must(addTensionPoint(labeled, 30000, 1)).project;
+    expect(added.tension.points.filter((pt) => pt.label === 'Boss 登场')).toHaveLength(1);
+    const scaled = setDuration(labeled, 60000, 'scale');
+    expect(scaled.tension.points.find((pt) => pt.label === 'Boss 登场')?.label).toBe('Boss 登场');
+    const extended = extendDurationWithPendingBeat(labeled, 180000);
+    expect(extended.tension.points[1].label).toBe('Boss 登场');
+    expect(labeled.tension.points[1].label).toBe('Boss 登场');
+  });
+
   it('normalizes times: sorts, clamps and enforces the minimum gap', () => {
     const points = [
       { id: 'a', t: 9000, v: 1 },
@@ -403,6 +904,401 @@ describe('tension control points', () => {
     const crowd = Array.from({ length: 5 }, (_, i) => ({ id: `p${i}`, t: 0, v: i }));
     expect(normalizePointTimes(crowd, 300).map((pt) => pt.t)).toEqual([0, 75, 150, 225, 300]);
     expect(normalizePointTimes([], 1000)).toEqual([]);
+  });
+});
+
+describe('beat locking', () => {
+  it('locks and unlocks a determined Beat without changing geometry', () => {
+    const p = makeSampleProject();
+    const locked = setBeatLocked(p, p.beats[1].id, true);
+    expect(locked.beats[1].locked).toBe(true);
+    expect(locked.beats.map((b) => [b.startMs, b.endMs])).toEqual(
+      p.beats.map((b) => [b.startMs, b.endMs]),
+    );
+    expect(locked.durationMs).toBe(p.durationMs);
+    expect(locked.environments).toEqual(p.environments);
+    expect(p.beats[1].locked).toBeUndefined();
+    expect(setBeatLocked(locked, p.beats[1].id, true)).toBe(locked);
+
+    const unlocked = setBeatLocked(locked, p.beats[1].id, false);
+    expect(unlocked.beats[1].locked).toBeUndefined();
+    expect(unlocked.beats).toHaveLength(13);
+  });
+
+  it('does not lock an undecided Beat', () => {
+    const p = makeSampleProject();
+    const pending = must(deleteBeat(p, p.beats[1].id)).project;
+    expect(pending.beats[1].kind).toBe('undecided');
+    expect(setBeatLocked(pending, p.beats[1].id, true)).toBe(pending);
+  });
+
+  it('locks the final Beat without appending a buffer or changing geometry', () => {
+    const p = makeSampleProject();
+    const lastId = p.beats[12].id;
+    const locked = setBeatLocked(p, lastId, true);
+    expect(locked.beats).toHaveLength(13);
+    expect(locked.beats[12]).toMatchObject({
+      id: lastId,
+      startMs: 510306,
+      endMs: 528000,
+      locked: true,
+    });
+    expect(locked.durationMs).toBe(528000);
+    expect(locked.environments).toEqual(p.environments);
+    expect(locked.tension.points).toEqual(p.tension.points);
+
+    const unlocked = setBeatLocked(locked, lastId, false);
+    expect(unlocked.beats).toHaveLength(13);
+    expect(unlocked.beats[12].locked).toBeUndefined();
+    expect(unlocked.durationMs).toBe(528000);
+  });
+
+  it('extends the level and adds a pending Beat in front when dragging a trailing locked Beat right', () => {
+    const p = makeSampleProject();
+    const lastId = p.beats[12].id;
+    const locked = setBeatLocked(p, lastId, true);
+    const moved = moveLockedBeat(locked, lastId, 500);
+    expect(moved.beats).toHaveLength(14);
+    expect(moved.beats.slice(0, 12)).toEqual(locked.beats.slice(0, 12));
+    expect(moved.beats.find((b) => b.id === lastId)).toMatchObject({
+      startMs: 510806,
+      endMs: 528500,
+      locked: true,
+    });
+    expect(moved.beats[12]).toMatchObject({
+      startMs: 510306,
+      endMs: 510806,
+      kind: 'undecided',
+      label: '',
+      labelLayout: 'auto',
+      enemies: [],
+    });
+    expect(moved.beats[12].color).toBeUndefined();
+    expect(moved.beats[13].id).toBe(lastId);
+    expect(moved.durationMs).toBe(528500);
+    expect(moved.environments.slice(0, 3)).toEqual(locked.environments.slice(0, 3));
+    expect(moved.environments[3].endMs).toBe(528500);
+    expect(moved.tension.points.find((point) => point.id === 'pt-17')?.t).toBe(528500);
+
+    // The new pending Beat is reused on the next rightward drag instead of adding another one.
+    const movedAgain = moveLockedBeat(moved, lastId, 1000);
+    expect(movedAgain.beats).toHaveLength(14);
+    expect(movedAgain.beats[12]).toMatchObject({
+      id: moved.beats[12].id,
+      startMs: 510306,
+      endMs: 511806,
+      kind: 'undecided',
+    });
+    expect(movedAgain.beats[13]).toMatchObject({
+      id: lastId,
+      startMs: 511806,
+      endMs: 529500,
+      locked: true,
+    });
+    expect(movedAgain.durationMs).toBe(529500);
+    expect(movedAgain.environments[3].endMs).toBe(529500);
+    expect(movedAgain.tension.points.find((point) => point.id === 'pt-17')?.t).toBe(529500);
+  });
+
+  it('reuses an existing pending Beat on the left when extending a trailing locked Beat right', () => {
+    const p = makeSampleProject();
+    const lastId = p.beats[12].id;
+    const withLeftPending = must(deleteBeat(p, p.beats[11].id)).project;
+    const locked = setBeatLocked(withLeftPending, lastId, true);
+    expect(locked.beats[11]).toMatchObject({ startMs: 358469, endMs: 510306, kind: 'undecided' });
+    const extended = moveLockedBeat(locked, lastId, 2000);
+    expect(extended.beats).toHaveLength(13);
+    expect(extended.beats[11]).toMatchObject({
+      startMs: 358469,
+      endMs: 512306,
+      kind: 'undecided',
+    });
+    expect(extended.beats[12]).toMatchObject({
+      id: lastId,
+      startMs: 512306,
+      endMs: 530000,
+      locked: true,
+    });
+    expect(extended.durationMs).toBe(530000);
+    expect(extended.environments[3].endMs).toBe(530000);
+    expect(extended.tension.points.find((point) => point.id === 'pt-17')?.t).toBe(530000);
+
+    // Dragging the same trailing locked Beat left still leaves a pending Beat behind.
+    const movedLeft = moveLockedBeat(locked, lastId, -1000);
+    expect(movedLeft.beats).toHaveLength(14);
+    expect(movedLeft.beats[11]).toMatchObject({ startMs: 358469, endMs: 509306, kind: 'undecided' });
+    expect(movedLeft.beats[12]).toMatchObject({
+      id: lastId,
+      startMs: 509306,
+      endMs: 527000,
+      locked: true,
+    });
+    expect(movedLeft.beats[13]).toMatchObject({
+      startMs: 527000,
+      endMs: 528000,
+      kind: 'undecided',
+    });
+    expect(movedLeft.durationMs).toBe(528000);
+  });
+
+  it('extends the level in one move when a locked Beat consumes a trailing pending buffer', () => {
+    let p = makeBlankProject();
+    // Collapse beats 3 and 4 into one trailing pending buffer: [60s, 120s].
+    p = must(deleteBeat(p, p.beats[3].id)).project;
+    p = must(deleteBeat(p, p.beats[2].id)).project;
+    expect(p.beats).toHaveLength(3);
+    expect(p.beats[2]).toMatchObject({ startMs: 60000, endMs: 120000, kind: 'undecided' });
+    // Drop the far endpoint so no foreign control point caps the locked Beat.
+    const endpoint = p.tension.points[p.tension.points.length - 1];
+    p = removeTensionPoint(p, endpoint.id);
+    const locked = setBeatLocked(p, p.beats[1].id, true);
+    const beatId = p.beats[1].id;
+
+    // Exactly consuming the buffer reaches the old end without extending the level.
+    const reachedEnd = moveLockedBeat(locked, beatId, 60000);
+    expect(reachedEnd.durationMs).toBe(120000);
+    expect(reachedEnd.beats).toHaveLength(3);
+    expect(reachedEnd.beats[0]).toMatchObject({ id: p.beats[0].id, startMs: 0, endMs: 30000 });
+    expect(reachedEnd.beats[1]).toMatchObject({
+      startMs: 30000,
+      endMs: 90000,
+      kind: 'undecided',
+    });
+    expect(reachedEnd.beats[2]).toMatchObject({
+      id: beatId,
+      startMs: 90000,
+      endMs: 120000,
+      kind: 'combat',
+      locked: true,
+    });
+
+    // Continuing through the buffer consumes it completely and grows the level by the overflow.
+    const extended = moveLockedBeat(locked, beatId, 70000);
+    expect(extended.durationMs).toBe(130000);
+    expect(extended.beats).toHaveLength(3);
+    expect(extended.beats[0]).toMatchObject({ id: p.beats[0].id, startMs: 0, endMs: 30000 });
+    expect(extended.beats[1]).toMatchObject({
+      startMs: 30000,
+      endMs: 100000,
+      kind: 'undecided',
+      label: '',
+      enemies: [],
+    });
+    expect(extended.beats[2]).toMatchObject({
+      id: beatId,
+      startMs: 100000,
+      endMs: 130000,
+      kind: 'combat',
+      locked: true,
+    });
+    expect(extended.environments).toHaveLength(1);
+    expect(extended.environments[0].endMs).toBe(130000);
+    // The locked boundary point travels with the Beat to the new end.
+    expect(extended.tension.points.find((pt) => pt.t === 130000)).toBeDefined();
+    expect(extended.tension.points.find((pt) => pt.t === 60000)).toBeUndefined();
+  });
+
+  it('slides a locked Beat into an adjacent undecided buffer only', () => {
+    const p = makeSampleProject();
+    const beat2 = p.beats[1];
+    const rightPending = must(deleteBeat(p, p.beats[2].id)).project;
+    const locked = setBeatLocked(rightPending, beat2.id, true);
+    expect(locked.beats[1]).toMatchObject({ startMs: 42811, endMs: 70210, locked: true });
+
+    expect(moveLockedBeat(locked, beat2.id, -1000)).toBe(locked);
+    const blocked = moveLockedBeat(locked, beat2.id, 100000);
+    const maxDelta = 81854 - 70210 - 1;
+    expect(blocked.beats.find((b) => b.id === beat2.id)).toMatchObject({
+      startMs: 42811 + maxDelta,
+      endMs: 70210 + maxDelta,
+      locked: true,
+    });
+    expect(blocked.beats.find((b) => b.id === p.beats[2].id)).toMatchObject({
+      startMs: 70210 + maxDelta,
+      endMs: 83338,
+      kind: 'undecided',
+    });
+
+    const movedRight = moveLockedBeat(locked, beat2.id, 5000);
+    expect(movedRight.beats).toHaveLength(14);
+    expect(movedRight.beats[1]).toMatchObject({
+      startMs: 42811,
+      endMs: 47811,
+      kind: 'undecided',
+      label: '',
+    });
+    expect(movedRight.beats[2]).toMatchObject({
+      id: beat2.id,
+      startMs: 47811,
+      endMs: 75210,
+      locked: true,
+    });
+    expect(movedRight.beats.find((b) => b.id === p.beats[2].id)).toMatchObject({
+      startMs: 75210,
+      endMs: 83338,
+      kind: 'undecided',
+    });
+    for (let i = 1; i < movedRight.beats.length; i++) {
+      expect(movedRight.beats[i].startMs).toBe(movedRight.beats[i - 1].endMs);
+    }
+  });
+
+  it('slides left and leaves a trailing undecided buffer behind', () => {
+    const p = makeSampleProject();
+    const beat2 = p.beats[1];
+    const leftPending = must(deleteBeat(p, p.beats[0].id)).project;
+    const locked = setBeatLocked(leftPending, beat2.id, true);
+    const moved = moveLockedBeat(locked, beat2.id, -3000);
+    expect(moved.beats[0]).toMatchObject({
+      id: p.beats[0].id,
+      startMs: 0,
+      endMs: 39811,
+      kind: 'undecided',
+    });
+    expect(moved.beats.find((b) => b.id === beat2.id)).toMatchObject({
+      startMs: 39811,
+      endMs: 67210,
+      locked: true,
+    });
+    expect(moved.beats).toHaveLength(14);
+    const lockedIndex = moved.beats.findIndex((b) => b.id === beat2.id);
+    expect(moved.beats[lockedIndex + 1]).toMatchObject({
+      startMs: 67210,
+      endMs: 70210,
+      kind: 'undecided',
+    });
+    expect(moved.beats.find((b) => b.id === p.beats[2].id)).toMatchObject({
+      startMs: 70210,
+      endMs: 83338,
+      kind: 'traversal',
+    });
+  });
+
+  it('consumes an entire undecided buffer and removes it when a locked Beat slides over', () => {
+    const base = makeSampleProject();
+    const beat2 = base.beats[1];
+    const pendingRight = updateProject(base, (draft) => {
+      draft.beats[2].kind = 'undecided';
+      draft.beats[2].label = '';
+      draft.beats[2].enemies = [];
+      draft.tension.points = draft.tension.points.filter((pt) => pt.t <= 70210 || pt.t >= 83338);
+    });
+    const locked = setBeatLocked(pendingRight, beat2.id, true);
+    const moved = moveLockedBeat(locked, beat2.id, 83338 - 70210);
+    expect(moved.beats.some((b) => b.id === 'beat-3')).toBe(false);
+    expect(moved.beats.find((b) => b.id === beat2.id)).toMatchObject({
+      startMs: 42811 + (83338 - 70210),
+      endMs: 83338,
+      locked: true,
+    });
+    expect(moved.beats.find((b) => b.id === 'beat-4')?.startMs).toBe(83338);
+  });
+
+  it('moves owned control points with the locked Beat and stops before foreign points', () => {
+    const p = makeSampleProject();
+    const beat2 = p.beats[1];
+    const rightPending = must(deleteBeat(p, p.beats[2].id)).project;
+    const withBoundary = must(addTensionPoint(rightPending, 70210, 5)).project;
+    const withExtra = must(addTensionPoint(withBoundary, 76000, 5)).project;
+    const locked = setBeatLocked(withExtra, beat2.id, true);
+    const boundaryPoint = locked.tension.points.find((point) => point.t === 70210)!;
+    expect(isPointLocked(locked, boundaryPoint)).toBe(true);
+
+    const moved = moveLockedBeat(locked, beat2.id, 5000);
+    expect(moved.tension.points.find((point) => point.id === boundaryPoint.id)?.t).toBe(75210);
+    expect(moved.tension.points.find((point) => point.t === 76000)?.t).toBe(76000);
+
+    const capped = moveLockedBeat(locked, beat2.id, 10000);
+    expect(capped.beats.find((b) => b.id === beat2.id)?.endMs).toBe(76000 - 1);
+  });
+
+  it('blocks field, structural and boundary edits while locked', () => {
+    const p = makeSampleProject();
+    const locked = setBeatLocked(p, p.beats[1].id, true);
+    expect(updateBeat(locked, p.beats[1].id, (b) => { b.label = 'X'; })).toBe(locked);
+    expect(updateBeat(locked, p.beats[1].id, (b) => { b.note = 'X'; })).toBe(locked);
+    expect(addEnemyTag(locked, p.beats[1].id, 'X')).toBe(locked);
+    expect(moveBeatBoundary(locked, 1, 50000)).toBe(locked);
+    expect(moveBeatBoundary(locked, 2, 50000)).toBe(locked);
+    expect(splitBeat(locked, p.beats[1].id, 50000)).toBeNull();
+    expect(mergeBeatLeft(locked, p.beats[1].id)).toBe(locked);
+    expect(mergeBeatLeft(locked, p.beats[2].id)).toBe(locked);
+    expect(mergeBeatRight(locked, p.beats[1].id)).toBe(locked);
+    expect(mergeBeatRight(locked, p.beats[0].id)).toBe(locked);
+    expect(deleteBeat(locked, p.beats[1].id)).toBeNull();
+    expect(moveLockedBeat(locked, p.beats[1].id, -1000)).toBe(locked);
+  });
+
+  it('blocks control point edits through ownership and locked ranges', () => {
+    let p = makeSampleProject();
+    p = must(addTensionPoint(p, 42811, 2)).project;
+    p = must(addTensionPoint(p, 70210, 3)).project;
+    const leftPending = must(deleteBeat(p, p.beats[0].id)).project;
+    const locked = setBeatLocked(leftPending, p.beats[1].id, true);
+    const boundaryPoint = locked.tension.points.find((point) => point.t === 42811)!;
+    const lockedEndPoint = locked.tension.points.find((point) => point.t === 70210)!;
+    const unlockedPoint = locked.tension.points.find((point) => point.t === 4566)!;
+    expect(isPointLocked(locked, boundaryPoint)).toBe(true);
+    expect(isPointLocked(locked, lockedEndPoint)).toBe(true);
+    expect(isPointLocked(locked, unlockedPoint)).toBe(false);
+
+    expect(moveTensionPoint(locked, boundaryPoint.id, 45000, 5)).toBe(locked);
+    expect(moveTensionPoint(locked, boundaryPoint.id, 42811, 5)).toBe(locked);
+    expect(setTensionEvent(locked, boundaryPoint.id, 'X')).toBe(locked);
+    expect(setTensionPointLabel(locked, boundaryPoint.id, 'X')).toBe(locked);
+    expect(removeTensionPoint(locked, boundaryPoint.id)).toBe(locked);
+    expect(addTensionPoint(locked, 50000, 5)).toBeNull();
+    const boundaryLocked = setBeatLocked(makeSampleProject(), p.beats[1].id, true);
+    expect(addTensionPoint(boundaryLocked, 42811, 5)).toBeNull();
+    expect(addTensionPoint(boundaryLocked, 70210, 5)).toBeNull();
+    const moveGuardBase = setBeatLocked(
+      must(deleteBeat(makeSampleProject(), p.beats[0].id)).project,
+      p.beats[1].id,
+      true,
+    );
+    const guardPoint = moveGuardBase.tension.points.find((point) => point.t === 4566)!;
+    expect(moveTensionPoint(moveGuardBase, guardPoint.id, 50000, 5)).toBe(moveGuardBase);
+
+    const valueOnly = moveTensionPoint(locked, unlockedPoint.id, 4566, 5);
+    expect(valueOnly.tension.points.find((point) => point.id === unlockedPoint.id)?.v).toBe(5);
+    expect(removeTensionPoint(locked, unlockedPoint.id).tension.points).toHaveLength(
+      locked.tension.points.length - 1,
+    );
+    expect(setPointOwner(locked, boundaryPoint.id, p.beats[0].id)).toBe(locked);
+  });
+
+  it('keeps total duration scaling and extension safe around locked Beats', () => {
+    const p = makeSampleProject();
+    const locked = setBeatLocked(p, p.beats[1].id, true);
+    expect(() => setDuration(locked, 600000, 'scale')).toThrow(
+      '存在已锁定的 Beat，无法等比缩放总时长；请先解锁',
+    );
+    const extended = setDuration(locked, 530000, 'extend');
+    expect(extended.beats[1]).toMatchObject({ startMs: 42811, endMs: 70210, locked: true });
+    expect(extended.beats[12].endMs).toBe(530000);
+    expect(extended.environments[3].endMs).toBe(530000);
+
+    const lockedLast = setBeatLocked(p, p.beats[12].id, true);
+    expect(lockedLast.durationMs).toBe(528000);
+    expect(lockedLast.beats).toHaveLength(13);
+    expect(() => setDuration(lockedLast, 540000, 'extend')).toThrow(
+      '最后一个 Beat 已锁定，无法修改总时长；请先解锁',
+    );
+    expect(() => setDuration(lockedLast, 540000, 'scale')).toThrow(
+      '存在已锁定的 Beat，无法等比缩放总时长；请先解锁',
+    );
+    const extendedLast = extendDurationWithPendingBeat(lockedLast, 540000);
+    expect(extendedLast.beats[12]).toMatchObject({
+      startMs: 510306,
+      endMs: 528000,
+      locked: true,
+    });
+    expect(extendedLast.beats[13]).toMatchObject({
+      startMs: 528000,
+      endMs: 540000,
+      kind: 'undecided',
+    });
+    expect(extendedLast.environments[3].endMs).toBe(540000);
   });
 });
 
@@ -460,27 +1356,246 @@ describe('duration changes', () => {
     expect(() => setDuration(blank, 90249, 'extend')).toThrow('时长过短');
     expect(() => setDuration(blank, 1000000, 'scale')).not.toThrow();
   });
+
+  it('drops a trailing undecided Beat when extend shrinks it to zero', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[12].kind = 'undecided';
+      draft.beats[12].label = '';
+      draft.beats[12].enemies = [];
+    });
+    const next = setDuration(p, 510306, 'extend');
+    expect(next.durationMs).toBe(510306);
+    expect(next.beats).toHaveLength(12);
+    expect(next.beats[11]).toMatchObject({ id: 'beat-12', endMs: 510306 });
+    expect(next.environments[3].endMs).toBe(510306);
+  });
+
+  it('does not enforce the 0.25-second minimum on undecided Beats during scaling', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.beats.forEach((beat, index) => {
+        if (index === 9 || index === 11) return;
+        beat.kind = 'undecided';
+        beat.label = '';
+        beat.enemies = [];
+      });
+    });
+    const scaled = setDuration(p, 3000, 'scale');
+    expect(scaled.beats).toHaveLength(13);
+    expect(scaled.beats[1].kind).toBe('undecided');
+    expect(scaled.beats[1].endMs).toBeGreaterThan(scaled.beats[1].startMs);
+  });
 });
 
 describe('snapping', () => {
-  it('snaps to beat boundaries, environment boundaries and the grid', () => {
+  it('quantizes to the project snap grid by default', () => {
     const p = makeSampleProject();
-    expect(snapTimeMs(42900, p, { toleranceMs: 200 })).toBe(42811);
-    expect(snapTimeMs(42900, p, { toleranceMs: 200, excludeBeatBoundaryIndex: 1 })).toBe(43000);
-    expect(snapTimeMs(42900, p, { toleranceMs: 50 })).toBe(42900);
-    expect(snapTimeMs(49050, p, { toleranceMs: 60 })).toBe(49090);
-    expect(snapTimeMs(58800, p, { toleranceMs: 100 })).toBe(58794);
-    expect(snapTimeMs(58800, p, { toleranceMs: 100, excludePointId: 'pt-4' })).toBe(58800);
+    expect(p.snapMs).toBe(1000);
+    expect(snapTimeMs(42900, p)).toBe(43000);
+    expect(snapTimeMs(44400, p)).toBe(44000);
+    expect(snapTimeMs(44600, p)).toBe(45000);
+    expect(snapTimeMs(-50, p)).toBe(0);
+    expect(snapTimeMs(999999, p)).toBe(528000);
   });
 
-  it('clamps to the timeline and honours zero or negative tolerance', () => {
-    const p = makeSampleProject();
-    expect(snapTimeMs(-50, p, { toleranceMs: 0 })).toBe(0);
-    expect(snapTimeMs(999999, p, { toleranceMs: 0 })).toBe(528000);
-    expect(snapTimeMs(42900, p, { toleranceMs: -1 })).toBe(42900);
+  it('changes the grid when the project snap step changes', () => {
+    const p = setSnapMs(makeSampleProject(), 5000);
+    expect(p.snapMs).toBe(5000);
+    expect(p.version).toBe(13);
+    expect(snapTimeMs(7300, p)).toBe(5000);
+    expect(snapTimeMs(7800, p)).toBe(10000);
+    expect(setSnapMs(p, 5000)).toBe(p);
+    expect(setSnapMs(makeSampleProject(), 1500 as never).snapMs).toBe(1000);
     const blank = makeBlankProject();
-    expect(snapTimeMs(61000, blank, { toleranceMs: 200 })).toBe(61000);
-    expect(snapTimeMs(62100, blank, { toleranceMs: 60 })).toBe(62100);
+    expect(blank.snapMs).toBe(1000);
+    expect(snapTimeMs(61000, blank)).toBe(61000);
+    expect(snapTimeMs(61400, blank)).toBe(61000);
+    expect(snapTimeMs(61600, blank)).toBe(62000);
+  });
+
+  it('magnet-snaps to beat boundaries, environment boundaries and control points', () => {
+    const p = makeSampleProject();
+    expect(snapTimeMs(42900, p, { magnet: true, toleranceMs: 200 })).toBe(42811);
+    expect(
+      snapTimeMs(42900, p, { magnet: true, toleranceMs: 200, excludeBeatBoundaryIndex: 1 }),
+    ).toBe(43000);
+    expect(snapTimeMs(42900, p, { magnet: true, toleranceMs: 50 })).toBe(43000);
+    expect(snapTimeMs(49050, p, { magnet: true, toleranceMs: 60 })).toBe(49090);
+    expect(snapTimeMs(58800, p, { magnet: true, toleranceMs: 100 })).toBe(58794);
+    expect(
+      snapTimeMs(58800, p, { magnet: true, toleranceMs: 100, excludePointId: 'pt-4' }),
+    ).toBe(59000);
+    expect(snapTimeMs(4566, p, { magnet: true, toleranceMs: 200 })).toBe(4566);
+    expect(snapTimeMs(4566, p)).toBe(5000);
+    expect(snapTimeMs(42900, p, { magnet: true, toleranceMs: -1 })).toBe(43000);
+  });
+
+  it('limits magnetic snapping to one snap step so a 1s grid cannot jump several seconds', () => {
+    const p = makeSampleProject();
+    const toleranceMs = magnetToleranceMs(p, 10);
+    expect(p.snapMs).toBe(1000);
+    expect(toleranceMs).toBe(1000);
+    // 5'56" is 2.5s away from the 5'58" environment/Beat boundary: too far for a 1s magnet,
+    // so the grid value wins instead of jumping backwards to 358469.
+    expect(snapTimeMs(356000, p, { magnet: true, toleranceMs })).toBe(356000);
+    // Within one second the existing target still wins over the grid.
+    expect(snapTimeMs(359000, p, { magnet: true, toleranceMs })).toBe(358469);
+  });
+
+  it('snaps a dragged trailing locked Beat and can grow past the old duration', () => {
+    const locked = setBeatLocked(makeSampleProject(), 'beat-13', true);
+    const beat = locked.beats.find((b) => b.id === 'beat-13')!;
+    expect(beat.startMs).toBe(510306);
+    expect(locked.durationMs).toBe(528000);
+    expect(snapTimeMs(beat.startMs + 194, locked, { magnet: true, toleranceMs: 300 })).toBe(
+      beat.startMs,
+    );
+    expect(
+      snapTimeMs(beat.startMs + 194, locked, {
+        magnet: true,
+        toleranceMs: 300,
+        excludeBeatId: beat.id,
+      }),
+    ).toBe(511000);
+    expect(snapTimeMs(531400, locked, { maxTimeMs: Number.POSITIVE_INFINITY })).toBe(531000);
+    expect(snapTimeMs(531600, locked, { maxTimeMs: Number.POSITIVE_INFINITY })).toBe(532000);
+    expect(snapTimeMs(531400, locked)).toBe(528000);
+  });
+});
+
+describe('end-boundary duration extension', () => {
+  it('extends the level by appending an undecided Beat without moving existing data', () => {
+    const p = makeSampleProject();
+    const next = extendDurationWithPendingBeat(p, 560000);
+    expect(next.durationMs).toBe(560000);
+    expect(next.beats).toHaveLength(14);
+    expect(next.beats.slice(0, 13)).toEqual(p.beats);
+    const added = next.beats[13];
+    expect(added.kind).toBe('undecided');
+    expect(added.startMs).toBe(528000);
+    expect(added.endMs).toBe(560000);
+    expect(added.label).toBe('');
+    expect(added.enemies).toEqual([]);
+    expect(added.note).toBeUndefined();
+    expect(added.locked).toBeUndefined();
+    expect(next.environments).toHaveLength(4);
+    expect(next.environments.slice(0, 3)).toEqual(p.environments.slice(0, 3));
+    expect(next.environments[3].endMs).toBe(560000);
+    expect(next.environments[3].startMs).toBe(p.environments[3].startMs);
+    expect(next.tension.points).toEqual(p.tension.points);
+    expect(p.durationMs).toBe(528000);
+  });
+
+  it('stretches a trailing undecided Beat instead of appending another one', () => {
+    const pending = extendDurationWithPendingBeat(makeSampleProject(), 540000);
+    const addedId = pending.beats[13].id;
+    const extended = extendDurationWithPendingBeat(pending, 560000);
+    expect(extended.beats).toHaveLength(14);
+    expect(extended.beats[13].id).toBe(addedId);
+    expect(extended.beats[13].startMs).toBe(528000);
+    expect(extended.beats[13].endMs).toBe(560000);
+    expect(extended.durationMs).toBe(560000);
+    expect(extended.environments[3].endMs).toBe(560000);
+  });
+
+  it('ignores non-growing targets and never edits a locked last Beat', () => {
+    const p = makeSampleProject();
+    expect(extendDurationWithPendingBeat(p, 528000)).toBe(p);
+    expect(extendDurationWithPendingBeat(p, 527000)).toBe(p);
+    expect(extendDurationWithPendingBeat(p, Number.NaN)).toBe(p);
+    const locked = updateProject(p, (draft) => {
+      draft.beats[12].locked = true;
+    });
+    const extended = extendDurationWithPendingBeat(locked, 550000);
+    expect(extended.beats[12]).toEqual(locked.beats[12]);
+    expect(extended.beats[13].kind).toBe('undecided');
+    expect(extended.beats[13].startMs).toBe(528000);
+    expect(extended.beats[13].endMs).toBe(550000);
+    expect(extended.environments[3].endMs).toBe(550000);
+  });
+
+  it('snaps extension targets to the snap step without ever shrinking the level', () => {
+    const p = makeSampleProject();
+    expect(snapEndExtensionMs(p, 528000)).toBe(528000);
+    expect(snapEndExtensionMs(p, 528400)).toBe(528000);
+    expect(snapEndExtensionMs(p, 528600)).toBe(529000);
+    expect(snapEndExtensionMs(p, 529000)).toBe(529000);
+    expect(snapEndExtensionMs(p, 526000)).toBe(528000);
+    expect(snapEndExtensionMs(p, Number.POSITIVE_INFINITY)).toBe(528000);
+    const coarse = setSnapMs(p, 5000);
+    expect(snapEndExtensionMs(coarse, 531000)).toBe(530000);
+    expect(snapEndExtensionMs(coarse, 533000)).toBe(535000);
+    expect(snapEndExtensionMs(coarse, 536000)).toBe(535000);
+    expect(snapEndExtensionMs(coarse, 537500)).toBe(540000);
+  });
+});
+
+describe('pending Beat drag', () => {
+  it('trims a partly covered Beat and removes fully covered Beats on the right', () => {
+    const p = makeSampleProject();
+    const result = createPendingBeatByDrag(p, 2, 85000);
+    expect(result.pendingBeatId).not.toBeNull();
+    expect(result.project.durationMs).toBe(p.durationMs);
+    expect(result.project.beats).toHaveLength(p.beats.length);
+    const pendingIndex = result.project.beats.findIndex((b) => b.id === result.pendingBeatId);
+    expect(result.project.beats[pendingIndex]).toMatchObject({
+      kind: 'undecided',
+      startMs: 70210,
+      endMs: 85000,
+      label: '',
+    });
+    expect(result.project.beats[pendingIndex - 1].id).toBe('beat-2');
+    expect(result.project.beats[pendingIndex + 1]).toMatchObject({ id: 'beat-4', startMs: 85000 });
+    expect(result.project.environments).toEqual(p.environments);
+    expect(result.project.tension.points).toEqual(p.tension.points);
+    // the original project is untouched
+    expect(p.beats[2].kind).toBe('traversal');
+  });
+
+  it('trims a partly covered Beat on the left without touching the anchor', () => {
+    const p = makeSampleProject();
+    const result = createPendingBeatByDrag(p, 2, 60000);
+    expect(result.pendingBeatId).not.toBeNull();
+    expect(result.project.beats).toHaveLength(p.beats.length + 1);
+    expect(result.project.beats[1]).toMatchObject({ id: 'beat-2', endMs: 60000 });
+    expect(result.project.beats[2]).toMatchObject({
+      id: result.pendingBeatId,
+      kind: 'undecided',
+      startMs: 60000,
+      endMs: 70210,
+    });
+    expect(result.project.beats[3].id).toBe('beat-3');
+    expect(result.project.beats[3].startMs).toBe(70210);
+  });
+
+  it('stops at a locked Beat and before any position that would consume it', () => {
+    const withLock = setBeatLocked(makeSampleProject(), 'beat-4', true);
+    const lockedBeat = withLock.beats.find((b) => b.id === 'beat-4')!;
+    const result = createPendingBeatByDrag(withLock, 1, 100000);
+    expect(result.pendingBeatId).not.toBeNull();
+    const pending = result.project.beats.find((b) => b.id === result.pendingBeatId)!;
+    expect(pending.startMs).toBe(42811);
+    expect(pending.endMs).toBe(lockedBeat.startMs);
+    expect(result.project.beats.find((b) => b.id === 'beat-4')).toMatchObject({
+      startMs: lockedBeat.startMs,
+      endMs: lockedBeat.endMs,
+      kind: 'combat',
+    });
+    // Drag left across the locked Beat: the pending Beat stops at its right border.
+    const capped = createPendingBeatByDrag(withLock, 5, 0);
+    expect(capped.pendingBeatId).not.toBeNull();
+    const leftPending = capped.project.beats.find((b) => b.id === capped.pendingBeatId)!;
+    expect(leftPending.startMs).toBe(lockedBeat.endMs);
+    expect(leftPending.endMs).toBe(128432);
+  });
+
+  it('treats pending anchors and zero-length targets as no-ops', () => {
+    const p = updateProject(makeSampleProject(), (draft) => {
+      draft.beats[2].kind = 'undecided';
+      draft.beats[2].color = undefined;
+    });
+    expect(createPendingBeatByDrag(p, 2, 85000).pendingBeatId).toBeNull();
+    expect(createPendingBeatByDrag(p, 3, 76000).pendingBeatId).toBeNull();
+    expect(createPendingBeatByDrag(p, 1, p.beats[1].startMs).pendingBeatId).toBeNull();
   });
 });
 

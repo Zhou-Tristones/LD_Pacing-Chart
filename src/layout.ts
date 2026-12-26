@@ -1,6 +1,6 @@
 import { clamp } from './format';
 import { TENSION_MAX, roundTensionValue } from './tension';
-import type { BeatKind, Project } from './types';
+import type { BeatKind, EnvKind, Project, SnapStepMs } from './types';
 
 export const CHART_WIDTH = 1600;
 export const BASE_CHART_HEIGHT = 840;
@@ -80,6 +80,10 @@ export const LEGACY_TENSION_STYLE_LIMITS = {
 } as const;
 export const BEAT_STROKE = 1.5;
 export const ENV_STROKE = 1.5;
+/** Neutral hatch used to mark a Beat or environment band whose type has not been decided yet. */
+export const UNDECIDED_HATCH_SPACING = 9;
+export const UNDECIDED_HATCH_STROKE = 1.5;
+export const UNDECIDED_BORDER_DASH = '6 4';
 export const MINUTE_GRID_STROKE = 1.4;
 export const MINUTE_GRID_DASH = '4 4';
 export const MINUTE_GRID_OPACITY = 0.85;
@@ -105,6 +109,8 @@ export const COLORS = {
   combat: '#f0c231',
   traversal: '#ffffff',
   custom: '#dbe2ea',
+  undecided: '#f8fafc',
+  undecidedHatch: '#94a3b8',
   enemy: '#bf0000',
   enemyCard: '#fff7f7',
   enemyCardInk: '#3f0d12',
@@ -121,6 +127,7 @@ export const DEFAULT_BEAT_COLOR: Record<BeatKind, string> = {
   traversal: COLORS.traversal,
   combat: COLORS.combat,
   custom: COLORS.custom,
+  undecided: COLORS.undecided,
 };
 
 export const ENV_PRESETS = ['#c1dafc', '#bfc3c7', '#f0c231', '#dbe2ea', '#ffffff'];
@@ -172,7 +179,15 @@ export function computeLayout(project: Project): Layout {
 }
 
 export function beatFill(beat: { kind: BeatKind; color?: string }): string {
+  // Undecided placeholders keep a neutral base colour; any custom colour is ignored
+  // so the hatched pattern always marks them as not yet decided.
+  if (beat.kind === 'undecided') return COLORS.undecided;
   return beat.color || DEFAULT_BEAT_COLOR[beat.kind];
+}
+
+export function envFill(env: { kind: EnvKind; color?: string }): string {
+  if (env.kind === 'undecided') return COLORS.undecided;
+  return env.color || COLORS.custom;
 }
 
 export function timeToX(ms: number, layout: Layout, durationMs: number): number {
@@ -226,9 +241,26 @@ export function snapToleranceMs(project: Project, px = 10): number {
   return (px / PLOT_WIDTH) * project.durationMs;
 }
 
-/** Snap grid step: 0.5s for short levels, 1s for longer ones. */
-export function gridStepMs(durationMs: number): number {
-  return durationMs <= 300_000 ? 500 : 1000;
+/**
+ * Effective radius for magnetic snapping to existing targets (Beat/env boundaries, control
+ * points). It must never exceed one project snap step: with a 1s step, a target more than one
+ * second away is out of range, otherwise dragging near an off-grid boundary could jump several
+ * seconds backwards and feel like the drag ignored the chosen step.
+ */
+export function magnetToleranceMs(project: Project, px = 10): number {
+  return Math.min(snapToleranceMs(project, px), project.snapMs);
+}
+
+export const SNAP_STEPS: ReadonlyArray<SnapStepMs> = [1000, 5000, 10000, 30000, 60000];
+export const DEFAULT_SNAP_MS: SnapStepMs = 1000;
+
+export function isSnapStepMs(value: unknown): value is SnapStepMs {
+  return typeof value === 'number' && (SNAP_STEPS as readonly number[]).includes(value);
+}
+
+export function snapStepLabel(step: SnapStepMs): string {
+  if (step % 60000 === 0) return `${step / 60000}m`;
+  return `${step / 1000}s`;
 }
 
 /**

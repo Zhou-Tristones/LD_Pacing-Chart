@@ -48,6 +48,13 @@ describe('standalone SVG export', () => {
     expect(markup).not.toContain('<A>');
   });
 
+  it('does not render editor-only control-point labels in standalone exports', () => {
+    const project = makeSampleProject();
+    project.tension.points[0].label = 'POINT_LABEL_SHOULD_NOT_EXPORT';
+    const markup = buildSvgMarkup(project);
+    expect(markup).not.toContain('POINT_LABEL_SHOULD_NOT_EXPORT');
+  });
+
   it('draws no coordinate axes or TIME label, while the duration stays in the footer', () => {
     const project = makeSampleProject();
     const layout = computeLayout(project);
@@ -62,6 +69,47 @@ describe('standalone SVG export', () => {
     expect(markup).toContain('data-layer="metric-scale"');
     expect(markup).toContain('>紧张度</text>');
     expect(markup).not.toContain('0–10');
+  });
+
+  it('renders undecided beats with a hatch pattern and dashed border', () => {
+    const project = makeSampleProject();
+    project.beats[1].kind = 'undecided';
+    project.beats[1].color = '#ff0000';
+    project.beats[1].label = 'HIDDEN_PENDING_LABEL';
+    project.beats[2].label = 'VISIBLE_LABEL';
+    const markup = buildSvgMarkup(project);
+    expect(markup).toContain('<pattern id="export-undecided-hatch"');
+    expect(markup).toContain('patternTransform="rotate(45)"');
+    expect(markup).toContain(`fill="${COLORS.undecided}"`);
+    expect(markup).toContain(`stroke="${COLORS.undecidedHatch}"`);
+    const fill = markup.match(/<rect[^>]*data-beat-fill="beat-2"[^>]*>/)?.[0] ?? '';
+    expect(fill).toContain('fill="url(#export-undecided-hatch)"');
+    expect(fill).toContain('data-beat-kind="undecided"');
+    const border = markup.match(/<rect[^>]*stroke-dasharray="6 4"[^>]*>/)?.[0] ?? '';
+    expect(border).toContain(`stroke="${COLORS.ink}"`);
+    expect(border).toContain('stroke-width="1.5"');
+    expect(markup.match(/<g[^>]*data-enemy-card="/g)?.length).toBe(6);
+    expect(markup).not.toContain('HIDDEN_PENDING_LABEL');
+    expect(markup).toContain('VISIBLE_LABEL');
+  });
+
+  it('renders undecided environments with a hatch pattern and dashed border', () => {
+    const project = makeSampleProject();
+    project.environments[1].kind = 'undecided';
+    project.environments[1].color = '#ff0000';
+    const markup = buildSvgMarkup(project);
+    expect(markup).toContain('<pattern id="export-undecided-hatch"');
+    const env = markup.match(/<g data-env-id="env-2"[^>]*>([\s\S]*?)<\/g>/)?.[0] ?? '';
+    expect(env).toContain('data-env-kind="undecided"');
+    expect(env).toContain('fill="url(#export-undecided-hatch)"');
+    expect(env).toContain('stroke-dasharray="6 4"');
+    expect(env).not.toContain('fill="#ff0000"');
+    expect(env).not.toContain('fill="#123456"');
+
+    const decided = markup.match(/<g data-env-id="env-3"[^>]*>([\s\S]*?)<\/g>/)?.[0] ?? '';
+    expect(decided).toContain('data-env-kind="environment"');
+    expect(decided).not.toContain('url(#export-undecided-hatch)');
+    expect(decided).not.toContain('stroke-dasharray="6 4"');
   });
 
   it('builds safe base names for downloads', () => {
@@ -324,5 +372,17 @@ describe('standalone SVG export', () => {
 
   it('rejects rasterisation outside the browser', async () => {
     await expect(renderPngBlob(makeSampleProject(), 2)).rejects.toThrow('浏览器');
+  });
+
+  it('keeps Beat locks and control point ownership out of the exported chart', () => {
+    const project = makeSampleProject();
+    const before = buildSvgMarkup(project);
+    const locked = makeSampleProject();
+    locked.beats[1].locked = true;
+    locked.tension.points[2].ownerBeatId = locked.beats[1].id;
+    const markup = buildSvgMarkup(locked);
+    expect(markup).toBe(before);
+    expect(markup).not.toContain('ownerBeatId');
+    expect(markup).not.toContain('locked');
   });
 });

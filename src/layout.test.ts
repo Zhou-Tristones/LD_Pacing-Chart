@@ -3,8 +3,11 @@ import {
   BASE_CHART_HEIGHT,
   CHART_WIDTH,
   COLORS,
+  DEFAULT_SNAP_MS,
+  SNAP_STEPS,
   computeLayout,
   beatFill,
+  envFill,
   ENEMY_CARD_BOTTOM_GAP,
   ENEMY_CARD_PAD_Y,
   ENEMY_CARD_ROW_HEIGHT,
@@ -13,8 +16,10 @@ import {
   environmentBoundaryTimes,
   findBeatIndexAt,
   findEnvIndexAt,
-  gridStepMs,
+  isSnapStepMs,
   minuteGridTimes,
+  magnetToleranceMs,
+  snapStepLabel,
   snapToleranceMs,
   tensionToY,
   timeToX,
@@ -106,11 +111,32 @@ describe('chart layout', () => {
     expect(findEnvIndexAt([], 0)).toBe(-1);
   });
 
-  it('derives a readable snap tolerance and grid step', () => {
+  it('exposes the snap steps and derives a readable snap tolerance', () => {
     const project = makeSampleProject();
     expect(snapToleranceMs(project, 10)).toBeCloseTo((10 / 1424) * 528000, 6);
-    expect(gridStepMs(300000)).toBe(500);
-    expect(gridStepMs(300001)).toBe(1000);
+    // Magnetic snapping may never jump farther than the current snap step.
+    expect(magnetToleranceMs(project, 10)).toBe(1000);
+    const coarse = updateProject(project, (p) => {
+      p.snapMs = 5000;
+    });
+    expect(magnetToleranceMs(coarse, 10)).toBeCloseTo((10 / 1424) * 528000, 6);
+    const longLevel = {
+      ...project,
+      durationMs: 5_280_000,
+      snapMs: 5000 as const,
+    };
+    expect(magnetToleranceMs(longLevel, 10)).toBe(5000);
+    expect(SNAP_STEPS).toEqual([1000, 5000, 10000, 30000, 60000]);
+    expect(DEFAULT_SNAP_MS).toBe(1000);
+    expect(snapStepLabel(1000)).toBe('1s');
+    expect(snapStepLabel(5000)).toBe('5s');
+    expect(snapStepLabel(10000)).toBe('10s');
+    expect(snapStepLabel(30000)).toBe('30s');
+    expect(snapStepLabel(60000)).toBe('1m');
+    expect(SNAP_STEPS.every(isSnapStepMs)).toBe(true);
+    expect(isSnapStepMs(500)).toBe(false);
+    expect(isSnapStepMs(1500)).toBe(false);
+    expect(isSnapStepMs(60000)).toBe(true);
   });
 
   it('lists whole-minute grid lines strictly inside the level', () => {
@@ -151,6 +177,12 @@ describe('chart layout', () => {
     expect(beatFill({ kind: 'combat' }).toLowerCase()).toBe(COLORS.combat);
     expect(beatFill({ kind: 'custom' }).toLowerCase()).toBe(COLORS.custom);
     expect(beatFill({ kind: 'combat', color: '#123456' })).toBe('#123456');
+    expect(beatFill({ kind: 'undecided' }).toLowerCase()).toBe(COLORS.undecided);
+    expect(beatFill({ kind: 'undecided', color: '#123456' })).toBe(COLORS.undecided);
+    expect(envFill({ kind: 'environment' }).toLowerCase()).toBe(COLORS.custom);
+    expect(envFill({ kind: 'environment', color: '#123456' })).toBe('#123456');
+    expect(envFill({ kind: 'undecided' }).toLowerCase()).toBe(COLORS.undecided);
+    expect(envFill({ kind: 'undecided', color: '#123456' })).toBe(COLORS.undecided);
   });
 
   it('handles the blank project layout', () => {

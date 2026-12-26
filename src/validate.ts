@@ -4,10 +4,18 @@ import {
   findEnemyPresetIndex,
 } from './enemies';
 import { newId } from './ids';
-import { COLORS, LEGACY_TENSION_STYLE_LIMITS, TENSION_STYLE_LIMITS } from './layout';
+import {
+  COLORS,
+  DEFAULT_SNAP_MS,
+  LEGACY_TENSION_STYLE_LIMITS,
+  TENSION_STYLE_LIMITS,
+  isSnapStepMs,
+} from './layout';
+import { normalizePointOwnerForProject } from './ownership';
 import {
   DEFAULT_TENSION_LABEL,
   POINT_EVENT_MAX_LENGTH,
+  POINT_LABEL_MAX_LENGTH,
   TENSION_LABEL_MAX_LENGTH,
   TENSION_MAX,
   roundTensionValue,
@@ -17,9 +25,11 @@ import type {
   BeatKind,
   DisplayOptions,
   EnemyTag,
+  EnvKind,
   EnvSegment,
   LabelLayout,
   Project,
+  SnapStepMs,
   TensionPoint,
   TensionStyleKey,
 } from './types';
@@ -46,7 +56,11 @@ function numField(obj: Record<string, unknown>, key: string, path: string): numb
 }
 
 function isBeatKind(value: unknown): value is BeatKind {
-  return value === 'traversal' || value === 'combat' || value === 'custom';
+  return value === 'traversal' || value === 'combat' || value === 'custom' || value === 'undecided';
+}
+
+function isEnvKind(value: unknown): value is EnvKind {
+  return value === 'environment' || value === 'undecided';
 }
 
 function isLabelLayout(value: unknown): value is LabelLayout {
@@ -78,10 +92,16 @@ function tensionStyleValue(
 /**
  * Validate and normalize an imported / autosaved project.
  * Accepts v1 projects (0–100 emotion scale), v2 projects (older curve/point style
- * limits) and v3–v6 projects. Everything is written back as version 7; a legacy
+ * limits) and v3–v13 projects. Everything is written back as version 13; a legacy
  * `display.showAxes` field is ignored because axes are no longer drawn, older files
  * without `enemyPresets` receive the default library, and points without an `event`
- * keep an empty event note.
+ * keep an empty event note. The undecided Beat kind is preserved, without a custom colour.
+ * The undecided environment kind is preserved the same way, and an optional
+ * environment note is kept as plain text. v11 adds the optional Beat `locked` flag and
+ * boundary control-point `ownerBeatId`; a `locked` undecided Beat is rejected and stale
+ * ownership overrides are dropped after the Beat layout is validated. v12 adds the snap
+ * grid step (`snapMs`) and defaults it to 1 second when missing. v13 adds the optional
+ * control-point `label`; files without it stay unlabeled.
  * Throws a user-facing Chinese error message when the data is not a valid project.
  */
 export function parseProject(input: unknown): Project {
@@ -93,15 +113,28 @@ export function parseProject(input: unknown): Project {
     o.version !== 4 &&
     o.version !== 5 &&
     o.version !== 6 &&
-    o.version !== 7
+    o.version !== 7 &&
+    o.version !== 8 &&
+    o.version !== 9 &&
+    o.version !== 10 &&
+    o.version !== 11 &&
+    o.version !== 12 &&
+    o.version !== 13
   ) {
-    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6 与 7）`);
+    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7、8、9、10、11、12 与 13）`);
   }
   const legacyScale = o.version === 1;
   const legacyStyle = o.version === 1 || o.version === 2;
   const durationMs = Math.round(numField(o, 'durationMs', '项目'));
   if (durationMs < 1) fail('durationMs 必须大于 0');
   const title = typeof o.title === 'string' ? o.title : '未命名关卡';
+  let snapMs: SnapStepMs = DEFAULT_SNAP_MS;
+  if (o.snapMs !== undefined) {
+    if (!isSnapStepMs(o.snapMs)) {
+      fail('snapMs 必须是 1000、5000、10000、30000 或 60000 毫秒');
+    }
+    snapMs = o.snapMs;
+  }
 
   const enemyPresets: string[] = [];
   if (o.enemyPresets === undefined) {
@@ -134,7 +167,7 @@ export function parseProject(input: unknown): Project {
 
     let kind: BeatKind = 'traversal';
     if (b.kind !== undefined) {
-      if (!isBeatKind(b.kind)) fail(`${path}.kind 只能是 traversal / combat / custom`);
+      if (!isBeatKind(b.kind)) fail(`${path}.kind 只能是 traversal / combat / custom / undecided`);
       kind = b.kind;
     }
     let labelLayout: LabelLayout = 'auto';
@@ -176,9 +209,17 @@ export function parseProject(input: unknown): Project {
     while (usedBeatIds.has(id)) id = newId('beat');
     usedBeatIds.add(id);
 
+    let locked = false;
+    if (b.locked !== undefined) {
+      if (typeof b.locked !== 'boolean') fail(`${path}.locked 必须是布尔值`);
+      locked = b.locked;
+    }
+    if (locked && kind === 'undecided') fail(`${path}.locked：待定区间不能锁定`);
+
     const beat: Beat = { id, startMs, endMs, kind, label, labelLayout, enemies };
-    if (color) beat.color = color;
+    if (color && kind !== 'undecided') beat.color = color;
     if (typeof b.note === 'string') beat.note = b.note;
+    if (locked) beat.locked = true;
     return beat;
   });
   beats.sort((a, b) => a.startMs - b.startMs);
@@ -202,16 +243,24 @@ export function parseProject(input: unknown): Project {
     const startMs = Math.round(numField(e, 'startMs', path));
     const endMs = Math.round(numField(e, 'endMs', path));
     if (endMs <= startMs) fail(`${path} 的 endMs 必须大于 startMs`);
+    let kind: EnvKind = 'environment';
+    if (e.kind !== undefined) {
+      if (!isEnvKind(e.kind)) fail(`${path}.kind 只能是 environment / undecided`);
+      kind = e.kind;
+    }
     const label = typeof e.label === 'string' ? e.label : '';
-    let color: string = COLORS.custom;
-    if (e.color !== undefined) {
+    let color: string | undefined;
+    if (e.color !== undefined && e.color !== null && e.color !== '') {
       if (typeof e.color !== 'string' || !HEX.test(e.color)) fail(`${path}.color 必须是 #RRGGBB`);
       color = e.color;
     }
     let id = typeof e.id === 'string' && e.id ? e.id : newId('env');
     while (usedEnvIds.has(id)) id = newId('env');
     usedEnvIds.add(id);
-    return { id, startMs, endMs, label, color };
+    const env: EnvSegment = { id, startMs, endMs, kind, label };
+    if (kind !== 'undecided') env.color = color || COLORS.custom;
+    if (typeof e.note === 'string') env.note = e.note;
+    return env;
   });
   environments.sort((a, b) => a.startMs - b.startMs);
   if (environments[0].startMs !== 0) fail('第一个环境段必须从 0 开始');
@@ -263,12 +312,28 @@ export function parseProject(input: unknown): Project {
           }
           if (cleaned) event = cleaned;
         }
+        let label: string | undefined;
+        if (p.label !== undefined) {
+          if (typeof p.label !== 'string') fail(`${path}.label 必须是字符串`);
+          const cleaned = p.label.trim().replace(/\s+/g, ' ');
+          if (Array.from(cleaned).length > POINT_LABEL_MAX_LENGTH) {
+            fail(`${path}.label 不能超过 ${POINT_LABEL_MAX_LENGTH} 个字符`);
+          }
+          if (cleaned) label = cleaned;
+        }
         const id = typeof p.id === 'string' && p.id ? p.id : newId('pt');
+        let ownerBeatId: string | undefined;
+        if (p.ownerBeatId !== undefined) {
+          if (typeof p.ownerBeatId !== 'string') fail(`${path}.ownerBeatId 必须是字符串`);
+          if (p.ownerBeatId) ownerBeatId = p.ownerBeatId;
+        }
         tensionPoints.push({
           id,
           t,
           v: roundTensionValue(legacyScale ? rawV / 10 : rawV),
+          ...(label ? { label } : {}),
           ...(event ? { event } : {}),
+          ...(ownerBeatId ? { ownerBeatId } : {}),
         });
       });
     }
@@ -290,10 +355,11 @@ export function parseProject(input: unknown): Project {
       typeof rawDisplay.showMetricScale === 'boolean' ? rawDisplay.showMetricScale : true,
   };
 
-  return {
-    version: 7,
+  const project: Project = {
+    version: 13,
     title,
     durationMs,
+    snapMs,
     enemyPresets,
     environments,
     beats,
@@ -305,6 +371,8 @@ export function parseProject(input: unknown): Project {
     },
     display,
   };
+  normalizePointOwnerForProject(project);
+  return project;
 }
 
 export function tryParseProject(input: unknown): Project | null {

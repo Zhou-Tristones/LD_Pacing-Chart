@@ -39,7 +39,11 @@ import {
   METRIC_TITLE_X,
   TENSION_LABEL_FONT_SIZE,
   TITLE_FONT_SIZE,
+  UNDECIDED_BORDER_DASH,
+  UNDECIDED_HATCH_SPACING,
+  UNDECIDED_HATCH_STROKE,
   beatFill,
+  envFill,
   environmentBoundaryTimes,
   envTimeToX,
   minuteGridTimes,
@@ -50,12 +54,17 @@ import {
 import type { Beat, EnemyTag, Project } from '../types';
 import { clamp, formatDuration } from '../format';
 import { TENSION_MAX } from '../tension';
+import { CHART_PALETTES, type ChartTone } from '../chartTone';
+import { displayMetricLabel, type Language } from '../i18n';
 
 export interface ChartVisualsProps {
   project: Project;
   layout: Layout;
   /** Unique prefix for <defs> ids so multiple charts can live in one document. */
   idPrefix?: string;
+  /** Canvas palette; exports keep the default light paper regardless of the editor theme. */
+  tone?: ChartTone;
+  language?: Language;
 }
 
 type TextProps = SVGProps<SVGTextElement> & { children?: ReactNode };
@@ -69,15 +78,15 @@ function ChartText({ children, ...rest }: TextProps) {
 }
 
 /** Pick black or white text for a fill colour, using a perceptual luminance approximation. */
-function readableColor(fill: string): string {
+function readableColor(fill: string, fallback: string = COLORS.ink): string {
   const m = /^#([0-9a-fA-F]{6})$/.exec(fill);
-  if (!m) return COLORS.ink;
+  if (!m) return fallback;
   const n = parseInt(m[1], 16);
   const r = (n >> 16) & 255;
   const g = (n >> 8) & 255;
   const b = n & 255;
   const yiq = (r * 299 + g * 587 + b * 114) / 1000;
-  return yiq < 150 ? '#ffffff' : COLORS.ink;
+  return yiq < 150 ? '#ffffff' : fallback;
 }
 
 interface LabelPlacement {
@@ -209,9 +218,20 @@ function layoutEnemyCards(
  * Pure, non-interactive chart artwork. Shared by the editor and the SVG/PNG exporters,
  * so the exported chart is always exactly what is on screen (minus selection overlays).
  */
-export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisualsProps) {
+export function ChartVisuals({
+  project,
+  layout,
+  idPrefix = 'pacing',
+  tone = 'light',
+  language = 'zh',
+}: ChartVisualsProps) {
   const { display, durationMs } = project;
+  const palette = CHART_PALETTES[tone];
+  const beatFillForTone = (beat: Beat): string =>
+    beat.color ??
+    (tone === 'dark' && beat.kind === 'traversal' ? palette.traversal : beatFill(beat));
   const beatWidths = project.beats.map((b) => timeToX(b.endMs, layout, durationMs) - timeToX(b.startMs, layout, durationMs));
+  const metricLabel = displayMetricLabel(language, project.tension.label);
   const envWidths = project.environments.map(
     (e) => envTimeToX(e.endMs, layout, durationMs) - envTimeToX(e.startMs, layout, durationMs),
   );
@@ -225,7 +245,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
   const titleSize = showTitle ? fitFontSize(project.title, TITLE_FONT_SIZE, titleMaxWidth, 14, 600) : TITLE_FONT_SIZE;
   const metricTitleY = layout.beatTop + layout.beatHeight / 2;
   const metricTitleSize = fitFontSize(
-    project.tension.label,
+    metricLabel,
     TENSION_LABEL_FONT_SIZE,
     layout.beatHeight - 24,
     11,
@@ -258,9 +278,33 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
             )
           );
         })}
+        {project.beats.some((beat) => beat.kind === 'undecided') ||
+        project.environments.some((env) => env.kind === 'undecided') ? (
+          <pattern
+            id={`${idPrefix}-undecided-hatch`}
+            width={UNDECIDED_HATCH_SPACING}
+            height={UNDECIDED_HATCH_SPACING}
+            patternUnits="userSpaceOnUse"
+            patternTransform="rotate(45)"
+          >
+            <rect
+              width={UNDECIDED_HATCH_SPACING}
+              height={UNDECIDED_HATCH_SPACING}
+              fill={palette.undecided}
+            />
+            <line
+              x1={UNDECIDED_HATCH_SPACING / 2}
+              y1={0}
+              x2={UNDECIDED_HATCH_SPACING / 2}
+              y2={UNDECIDED_HATCH_SPACING}
+              stroke={palette.undecidedHatch}
+              strokeWidth={UNDECIDED_HATCH_STROKE}
+            />
+          </pattern>
+        ) : null}
       </defs>
 
-      <rect x={0} y={0} width={layout.width} height={layout.height} fill={COLORS.white} />
+      <rect x={0} y={0} width={layout.width} height={layout.height} fill={palette.paper} />
 
       {/* 1. Environment band */}
       <g data-layer="environments">
@@ -268,17 +312,21 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
           const x = envTimeToX(env.startMs, layout, durationMs);
           const w = envWidths[i];
           const label = env.label;
+          const undecided = env.kind === 'undecided';
+          const baseFill = envFill(env);
+          const fill = undecided ? `url(#${idPrefix}-undecided-hatch)` : baseFill;
           const fontSize = fitFontSize(label, ENV_FONT_SIZE, Math.max(0, w - 16), 8, 500);
           return (
-            <g key={env.id} data-env-id={env.id}>
+            <g key={env.id} data-env-id={env.id} data-env-kind={env.kind}>
               <rect
                 x={x}
                 y={layout.envTop}
                 width={w}
                 height={layout.envHeight}
-                fill={env.color}
-                stroke={COLORS.ink}
+                fill={fill}
+                stroke={palette.ink}
                 strokeWidth={ENV_STROKE}
+                strokeDasharray={undecided ? UNDECIDED_BORDER_DASH : undefined}
               />
               {label.trim() && w >= 26 ? (
                 <g clipPath={`url(#${idPrefix}-env-clip-${i})`}>
@@ -289,7 +337,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
                     dominantBaseline="central"
                     fontSize={fontSize}
                     fontWeight={500}
-                    fill={readableColor(env.color)}
+                    fill={readableColor(undecided ? palette.undecided : baseFill, palette.ink)}
                     letterSpacing={0.2}
                   >
                     {label}
@@ -307,11 +355,15 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
         {project.beats.map((beat, i) => {
           const x = timeToX(beat.startMs, layout, durationMs);
           const w = beatWidths[i];
-          const fill = beatFill(beat);
+          const fill =
+            beat.kind === 'undecided'
+              ? `url(#${idPrefix}-undecided-hatch)`
+              : beatFillForTone(beat);
           return (
             <rect
               key={beat.id}
               data-beat-fill={beat.id}
+              data-beat-kind={beat.kind}
               x={x}
               y={layout.beatTop}
               width={w}
@@ -337,7 +389,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
                 y1={layout.beatTop}
                 x2={x}
                 y2={layout.baseline}
-                stroke={COLORS.grid}
+                stroke={palette.grid}
                 strokeWidth={MINUTE_GRID_STROKE}
                 strokeDasharray={MINUTE_GRID_DASH}
                 strokeOpacity={MINUTE_GRID_OPACITY}
@@ -361,7 +413,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
               y1={layout.envTop + layout.envHeight}
               x2={x}
               y2={layout.beatTop}
-              stroke={COLORS.envProjection}
+              stroke={palette.envProjection}
               strokeWidth={ENV_PROJECTION_STROKE}
               strokeDasharray={ENV_PROJECTION_DASH}
               strokeOpacity={ENV_PROJECTION_OPACITY}
@@ -383,7 +435,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
                 `L ${x + ENV_PROJECTION_MARKER_HALF_WIDTH} ${layout.beatTop - ENV_PROJECTION_MARKER_HEIGHT} ` +
                 `L ${x} ${layout.beatTop} Z`
               }
-              fill={COLORS.envProjection}
+              fill={palette.envProjection}
               fillOpacity={ENV_PROJECTION_MARKER_OPACITY}
             />
           );
@@ -395,22 +447,23 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
         {project.beats.map((beat, i) => {
           const x = timeToX(beat.startMs, layout, durationMs);
           const w = beatWidths[i];
-          const fill = beatFill(beat);
+          const fill = beatFillForTone(beat);
           const placement = placeBeatLabel(beat, w, layout.beatHeight);
           const labelColor = readableColor(fill);
           const textY = layout.beatTop + 16;
           return (
-            <g key={beat.id} data-beat-id={beat.id}>
+            <g key={beat.id} data-beat-id={beat.id} data-beat-kind={beat.kind}>
               <rect
                 x={x}
                 y={layout.beatTop}
                 width={w}
                 height={layout.beatHeight}
                 fill="none"
-                stroke={COLORS.ink}
+                stroke={palette.ink}
                 strokeWidth={BEAT_STROKE}
+                strokeDasharray={beat.kind === 'undecided' ? UNDECIDED_BORDER_DASH : undefined}
               />
-              {placement && beat.label.trim() ? (
+              {placement && beat.kind !== 'undecided' && beat.label.trim() ? (
                 <g clipPath={`url(#${idPrefix}-beat-clip-${i})`}>
                   {placement.orientation === 'horizontal' ? (
                     <ChartText
@@ -457,7 +510,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
                 x2={card.connectorX}
                 y1={layout.baseline + 6}
                 y2={card.y - 2}
-                stroke={COLORS.enemy}
+                stroke={palette.enemy}
                 strokeWidth={1.25}
                 strokeOpacity={0.4}
               />
@@ -468,8 +521,8 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
                 width={card.width}
                 height={card.height}
                 rx={ENEMY_CARD_RADIUS}
-                fill={COLORS.enemyCard}
-                stroke={COLORS.enemy}
+                fill={palette.enemyCard}
+                stroke={palette.enemy}
                 strokeWidth={1.25}
               />
               {card.rows.map((row, rowIndex) => {
@@ -485,7 +538,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
                         x2={card.x + card.width - ENEMY_CARD_PAD_X}
                         y1={rowTop}
                         y2={rowTop}
-                        stroke={COLORS.enemyCardRule}
+                        stroke={palette.enemyCardRule}
                         strokeWidth={1}
                       />
                     ) : null}
@@ -497,7 +550,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
                       dominantBaseline="central"
                       fontSize={card.fontSize}
                       fontWeight={600}
-                      fill={COLORS.enemyCardInk}
+                      fill={palette.enemyCardInk}
                     >
                       {row.enemy.name}
                     </ChartText>
@@ -509,7 +562,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
                       dominantBaseline="central"
                       fontSize={card.fontSize}
                       fontWeight={600}
-                      fill={COLORS.enemy}
+                      fill={palette.enemy}
                     >
                       {row.countText}
                     </ChartText>
@@ -533,7 +586,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
                   x2={layout.plotLeft}
                   y1={y}
                   y2={y}
-                  stroke={COLORS.scale}
+                  stroke={palette.scale}
                   strokeWidth={1.25}
                 />
                 <ChartText
@@ -541,7 +594,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
                   y={y}
                   fontSize={METRIC_TICK_FONT_SIZE}
                   fontWeight={600}
-                  fill={COLORS.scale}
+                  fill={palette.scale}
                   textAnchor="end"
                   dominantBaseline="central"
                 >
@@ -561,8 +614,9 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
           textAnchor="middle"
           dominantBaseline="central"
           transform={`rotate(-90 ${METRIC_TITLE_X} ${metricTitleY})`}
+          fill={palette.ink}
         >
-          {project.tension.label}
+          {metricLabel}
         </ChartText>
       </g>
 
@@ -572,7 +626,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
           <path
             d={buildTensionPath(project.tension.points, layout, durationMs)}
             fill="none"
-            stroke={COLORS.ink}
+            stroke={palette.ink}
             strokeWidth={project.tension.strokeWidth}
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -584,7 +638,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
             cx={timeToX(p.t, layout, durationMs)}
             cy={tensionToY(p.v, layout)}
             r={project.tension.pointRadius}
-            fill={COLORS.ink}
+            fill={palette.ink}
             data-point-id={p.id}
           />
         ))}
@@ -600,6 +654,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
             fontWeight={600}
             textAnchor="start"
             dominantBaseline="alphabetic"
+            fill={palette.ink}
           >
             {project.title}
           </ChartText>
@@ -612,6 +667,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
             fontWeight={600}
             textAnchor="end"
             dominantBaseline="alphabetic"
+            fill={palette.ink}
           >
             {beatCountText}
           </ChartText>
@@ -628,6 +684,7 @@ export function ChartVisuals({ project, layout, idPrefix = 'pacing' }: ChartVisu
             fontWeight={600}
             textAnchor="end"
             dominantBaseline="alphabetic"
+            fill={palette.ink}
           >
             {formatDuration(durationMs)}
           </ChartText>

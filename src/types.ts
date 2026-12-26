@@ -1,5 +1,7 @@
-export type BeatKind = 'traversal' | 'combat' | 'custom';
+export type BeatKind = 'traversal' | 'combat' | 'custom' | 'undecided';
+export type EnvKind = 'environment' | 'undecided';
 export type LabelLayout = 'auto' | 'horizontal' | 'vertical';
+export type SnapStepMs = 1000 | 5000 | 10000 | 30000 | 60000;
 
 export interface EnemyTag {
   id: string;
@@ -19,14 +21,19 @@ export interface Beat {
   color?: string;
   enemies: EnemyTag[];
   note?: string;
+  /** Locked Beats freeze all of their contents; omitted means unlocked. */
+  locked?: boolean;
 }
 
 export interface EnvSegment {
   id: string;
   startMs: number;
   endMs: number;
+  kind: EnvKind;
   label: string;
-  color: string;
+  /** Optional fill override. Omitted by undecided placeholders. */
+  color?: string;
+  note?: string;
 }
 
 export interface TensionPoint {
@@ -35,8 +42,15 @@ export interface TensionPoint {
   t: number;
   /** Emotion-metric value on the 0..10 scale. */
   v: number;
+  /** Optional short label used to distinguish this point in editors. */
+  label?: string;
   /** Optional description of the event happening at this control point. */
   event?: string;
+  /**
+   * Explicit owner for a control point sitting on a shared Beat boundary. Only stored
+   * when the choice differs from the default ownership rule.
+   */
+  ownerBeatId?: string;
 }
 
 /** Adjustable visual style of the tension curve, in SVG user units. */
@@ -53,10 +67,12 @@ export interface DisplayOptions {
 }
 
 export interface Project {
-  /** v7 adds an optional event note to each control point; v1–v6 files are migrated on import. */
-  version: 7;
+  /** v13 adds optional control-point labels; v1–v12 files are migrated on import. */
+  version: 13;
   title: string;
   durationMs: number;
+  /** Time-grid step used by snapping during drags, in milliseconds. */
+  snapMs: SnapStepMs;
   /** Labels offered as shortcuts in the “add enemy” area. Existing Beat tags are independent. */
   enemyPresets: string[];
   environments: EnvSegment[];

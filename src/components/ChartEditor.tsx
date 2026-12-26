@@ -9,7 +9,7 @@ import {
   envXToTime,
   findBeatIndexAt,
   findEnvIndexAt,
-  snapToleranceMs,
+  magnetToleranceMs,
   tensionToY,
   timeToX,
   xToTime,
@@ -18,13 +18,22 @@ import {
 } from '../layout';
 import {
   addTensionPoint,
+  createPendingBeatByDrag,
+  extendDurationWithPendingBeat,
   moveBeatBoundary,
   moveEnvBoundary,
+  moveLockedBeat,
   moveTensionPoint,
+  removeCollapsedUndecidedBeats,
+  snapEndExtensionMs,
   snapTimeMs,
 } from '../model';
+import { isPointLocked, isTimeInLockedBeat } from '../ownership';
+import { snapEnabledForDrag } from '../snapLock';
 import type { EditControls, Notify, Project, Selection, TensionPoint } from '../types';
 import { ChartVisuals } from './ChartVisuals';
+import type { ChartTone } from '../chartTone';
+import { translate, type Language } from '../i18n';
 import {
   POINT_HOVER_DELAY_MS,
   estimateTextWidth,
@@ -42,11 +51,37 @@ export interface ChartEditorProps {
   onEdit: (updater: Project | ((current: Project) => Project)) => void;
   onSelect: (selection: Selection) => void;
   notify: Notify;
+  /** Canvas palette, following the editor theme while exports stay light. */
+  tone?: ChartTone;
+  language?: Language;
+  /** Sticky snapping preference; when unlocked, Alt temporarily re-enables snapping. */
+  snapLocked?: boolean;
 }
 
 type DragState =
   | { kind: 'beat-boundary'; boundaryIndex: number; base: Project; pointerId: number }
   | { kind: 'env-boundary'; boundaryIndex: number; base: Project; pointerId: number }
+  | {
+      kind: 'duration-extend';
+      base: Project;
+      pointerId: number;
+      pendingBeatId: string | null;
+    }
+  | {
+      kind: 'pending-create';
+      boundaryIndex: number;
+      base: Project;
+      pointerId: number;
+      anchorMs: number;
+      pendingBeatId: string | null;
+    }
+  | {
+      kind: 'beat-move';
+      beatId: string;
+      base: Project;
+      pointerId: number;
+      anchorTimeMs: number;
+    }
   | { kind: 'point'; pointId: string; base: Project; pointerId: number };
 
 interface Tip {
@@ -112,6 +147,12 @@ function hitBeatBoundaryAt(x: number, y: number, project: Project, layout: Layou
   return best;
 }
 
+/** The outer right edge of the Beat band extends the level by appending / growing a pending Beat. */
+function hitBeatEndBoundaryAt(x: number, y: number, layout: Layout): boolean {
+  if (y < layout.beatTop - 2 || y > layout.baseline + 2) return false;
+  return Math.abs(x - layout.plotRight) <= BOUNDARY_HIT_RADIUS;
+}
+
 function hitEnvBoundaryAt(x: number, y: number, project: Project, layout: Layout): number | null {
   if (y < layout.envTop || y > layout.envTop + layout.envHeight) return null;
   let best: number | null = null;
@@ -130,7 +171,7 @@ function hitEnvBoundaryAt(x: number, y: number, project: Project, layout: Layout
 /**
  * Hover probes include the outer edges of a band (0 and the total duration) as well as
  * the internal separators, so every visible interval boundary can report its time.
- * Dragging still targets only the internal separators.
+ * Internal Beat separators edit adjacent Beats; the outer Beat end extends the level.
  */
 function hitBeatBoundaryTimeAt(x: number, y: number, project: Project, layout: Layout): number | null {
   if (y < layout.beatTop - 2 || y > layout.baseline + 2) return null;
@@ -168,7 +209,18 @@ function hitEnvBoundaryTimeAt(x: number, y: number, project: Project, layout: La
  * Interactive chart: visuals + transparent hit zones + selection overlays + drag handling.
  * Pointer hit-testing is coordinate based, so hit zones stay generous and the visuals stay clean.
  */
-export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify }: ChartEditorProps) {
+export function ChartEditor({
+  project,
+  selection,
+  edit,
+  onEdit,
+  onSelect,
+  notify,
+  tone = 'light',
+  language = 'zh',
+  snapLocked = true,
+}: ChartEditorProps) {
+  const t = (key: string, vars?: Record<string, string | number>) => translate(language, key, vars);
   const layout = useMemo(() => computeLayout(project), [project]);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -277,7 +329,9 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     const point = hitPointAt(p.x, p.y, project, layout);
     if (point) {
       onSelect({ type: 'point', id: point.id });
-      beginDrag({ kind: 'point', pointId: point.id, base: project, pointerId: e.pointerId }, e);
+      if (!isPointLocked(project, point)) {
+        beginDrag({ kind: 'point', pointId: point.id, base: project, pointerId: e.pointerId }, e);
+      }
       e.preventDefault();
       return;
     }
@@ -286,10 +340,39 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     if (beatBoundary !== null) {
       // Grabbing a shared boundary edits the interval to its left; bring that interval's
       // properties forward so the inspector always describes the object being adjusted.
-      onSelect({ type: 'beat', id: project.beats[beatBoundary - 1].id });
-      beginDrag({ kind: 'beat-boundary', boundaryIndex: beatBoundary, base: project, pointerId: e.pointerId }, e);
+      const leftBeat = project.beats[beatBoundary - 1];
+      const rightBeat = project.beats[beatBoundary];
+      onSelect({ type: 'beat', id: leftBeat.id });
+      if (e.shiftKey && leftBeat.kind !== 'undecided' && rightBeat.kind !== 'undecided') {
+        beginDrag(
+          {
+            kind: 'pending-create',
+            boundaryIndex: beatBoundary,
+            base: project,
+            pointerId: e.pointerId,
+            anchorMs: rightBeat.startMs,
+            pendingBeatId: null,
+          },
+          e,
+        );
+      } else if (!leftBeat.locked && !rightBeat.locked) {
+        beginDrag({ kind: 'beat-boundary', boundaryIndex: beatBoundary, base: project, pointerId: e.pointerId }, e);
+      }
       e.preventDefault();
       return;
+    }
+
+    if (hitBeatEndBoundaryAt(p.x, p.y, layout)) {
+      const lastBeat = project.beats[project.beats.length - 1];
+      if (lastBeat) {
+        onSelect({ type: 'beat', id: lastBeat.id });
+        beginDrag(
+          { kind: 'duration-extend', base: project, pointerId: e.pointerId, pendingBeatId: null },
+          e,
+        );
+        e.preventDefault();
+        return;
+      }
     }
 
     const envBoundary = hitEnvBoundaryAt(p.x, p.y, project, layout);
@@ -325,7 +408,20 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
       const t = clamp(xToTime(p.x, layout, project.durationMs), 0, project.durationMs);
       const idx = findBeatIndexAt(project.beats, t);
       if (idx >= 0) {
-        onSelect({ type: 'beat', id: project.beats[idx].id });
+        const beat = project.beats[idx];
+        onSelect({ type: 'beat', id: beat.id });
+        if (beat.locked) {
+          beginDrag(
+            {
+              kind: 'beat-move',
+              beatId: beat.id,
+              base: project,
+              pointerId: e.pointerId,
+              anchorTimeMs: t,
+            },
+            e,
+          );
+        }
         return;
       }
     }
@@ -372,26 +468,111 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     const p = clientToSvg(e.clientX, e.clientY);
     if (!p) return;
     const { base } = drag;
+    const snapping = snapEnabledForDrag(snapLocked, e.altKey);
+
+    if (drag.kind === 'pending-create') {
+      const raw = xToTime(p.x, layout, base.durationMs);
+      let target: number;
+      if (e.altKey) {
+        const direction = raw >= drag.anchorMs ? 1 : -1;
+        const steps = Math.round(Math.abs(raw - drag.anchorMs) / base.snapMs);
+        target = drag.anchorMs + direction * steps * base.snapMs;
+      } else if (snapping) {
+        const snapped = snapTimeMs(raw, base);
+        target =
+          raw >= drag.anchorMs
+            ? Math.max(drag.anchorMs, snapped)
+            : Math.min(drag.anchorMs, snapped);
+      } else {
+        const rounded = Math.round(clamp(raw, 0, base.durationMs));
+        target =
+          raw >= drag.anchorMs
+            ? Math.max(drag.anchorMs, rounded)
+            : Math.min(drag.anchorMs, rounded);
+      }
+      const preview = createPendingBeatByDrag(base, drag.boundaryIndex, target);
+      drag.pendingBeatId = preview.pendingBeatId;
+      edit.live(preview.project);
+      const pending = preview.pendingBeatId
+        ? preview.project.beats.find((beat) => beat.id === preview.pendingBeatId) ?? null
+        : null;
+      if (!pending) {
+        setTip(null);
+        return;
+      }
+      const edge = pending.startMs === drag.anchorMs ? pending.endMs : pending.startMs;
+      setTip({ x: timeToX(edge, layout, base.durationMs), y: p.y, text: formatTime(edge) });
+      return;
+    }
+
+    if (drag.kind === 'duration-extend') {
+      const raw = xToTime(p.x, layout, base.durationMs);
+      const target = snapping
+        ? snapEndExtensionMs(base, raw)
+        : Math.max(base.durationMs, Math.round(raw));
+      const preview = target > base.durationMs ? extendDurationWithPendingBeat(base, target) : base;
+      edit.live(preview);
+      drag.pendingBeatId =
+        target > base.durationMs && preview.beats.length > 0
+          ? preview.beats[preview.beats.length - 1].id
+          : null;
+      setTip({ x: layout.plotRight, y: p.y, text: formatTime(target) });
+      return;
+    }
+
+    if (drag.kind === 'beat-move') {
+      const baseBeat = base.beats.find((b) => b.id === drag.beatId);
+      if (!baseBeat) return;
+      const rawStart = baseBeat.startMs + (xToTime(p.x, layout, base.durationMs) - drag.anchorTimeMs);
+      const snappedStart = snapping
+        ? snapTimeMs(rawStart, base, {
+            magnet: true,
+            toleranceMs: magnetToleranceMs(base, 10),
+            excludeBeatId: baseBeat.id,
+            // Locked Beats may enter or continue through the trailing extension zone;
+            // moveLockedBeat rejects or caps any movement that cannot be absorbed.
+            maxTimeMs: Number.POSITIVE_INFINITY,
+          })
+        : Math.round(rawStart);
+      const preview = moveLockedBeat(base, drag.beatId, snappedStart - baseBeat.startMs);
+      const moved = preview.beats.find((b) => b.id === drag.beatId);
+      if (!moved) return;
+      edit.live(preview);
+      setTip({
+        // The live preview may already extend total duration; map the guide line against
+        // the preview timeline so it never drifts outside the plot's right edge.
+        x: timeToX(moved.startMs, layout, preview.durationMs),
+        y: p.y,
+        text: `${formatTime(moved.startMs)} – ${formatTime(moved.endMs)}`,
+      });
+      return;
+    }
 
     if (drag.kind === 'beat-boundary') {
       const raw = xToTime(p.x, layout, base.durationMs);
-      const snap = snapTimeMs(raw, base, {
-        toleranceMs: e.altKey ? 0 : snapToleranceMs(base, 10),
-        excludeBeatBoundaryIndex: drag.boundaryIndex,
-      });
-      const preview = moveBeatBoundary(base, drag.boundaryIndex, snap);
+      const snap = snapping
+        ? snapTimeMs(raw, base, {
+            magnet: true,
+            toleranceMs: magnetToleranceMs(base, 10),
+            excludeBeatBoundaryIndex: drag.boundaryIndex,
+          })
+        : Math.round(clamp(raw, 0, base.durationMs));
+      const preview = moveBeatBoundary(base, drag.boundaryIndex, snap, false);
       const t = preview.beats[drag.boundaryIndex - 1].endMs;
-      edit.live((cur) => moveBeatBoundary(cur, drag.boundaryIndex, snap));
+      edit.live((cur) => moveBeatBoundary(cur, drag.boundaryIndex, snap, false));
       setTip({ x: timeToX(t, layout, base.durationMs), y: p.y, text: formatTime(t) });
       return;
     }
 
     if (drag.kind === 'env-boundary') {
       const raw = envXToTime(p.x, layout, base.durationMs);
-      const snap = snapTimeMs(raw, base, {
-        toleranceMs: e.altKey ? 0 : snapToleranceMs(base, 10),
-        excludeEnvBoundaryIndex: drag.boundaryIndex,
-      });
+      const snap = snapping
+        ? snapTimeMs(raw, base, {
+            magnet: true,
+            toleranceMs: magnetToleranceMs(base, 10),
+            excludeEnvBoundaryIndex: drag.boundaryIndex,
+          })
+        : Math.round(clamp(raw, 0, base.durationMs));
       const preview = moveEnvBoundary(base, drag.boundaryIndex, snap);
       const t = preview.environments[drag.boundaryIndex - 1].endMs;
       edit.live((cur) => moveEnvBoundary(cur, drag.boundaryIndex, snap));
@@ -402,10 +583,13 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     const basePoint = base.tension.points.find((pt) => pt.id === drag.pointId);
     if (!basePoint) return;
     const raw = xToTime(p.x, layout, base.durationMs);
-    const snap = snapTimeMs(raw, base, {
-      toleranceMs: e.altKey ? 0 : snapToleranceMs(base, 8),
-      excludePointId: drag.pointId,
-    });
+    const snap = snapping
+      ? snapTimeMs(raw, base, {
+          magnet: true,
+          toleranceMs: magnetToleranceMs(base, 8),
+          excludePointId: drag.pointId,
+        })
+      : Math.round(clamp(raw, 0, base.durationMs));
     const v = yToTension(p.y, layout);
     const preview = moveTensionPoint(base, drag.pointId, snap, v);
     const moved = preview.tension.points.find((pt) => pt.id === drag.pointId);
@@ -414,7 +598,7 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     setTip({
       x: timeToX(moved.t, layout, base.durationMs),
       y: tensionToY(moved.v, layout),
-      text: formatPointDragTip(moved.t, base.tension.label, basePoint.v, moved.v),
+      text: formatPointDragTip(moved.t, base.tension.label, basePoint.v, moved.v, language),
     });
   }
 
@@ -427,8 +611,29 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     } catch {
       // ignore
     }
-    if (cancelled) edit.cancel();
-    else edit.end();
+    if (cancelled) {
+      edit.cancel();
+    } else {
+      if (drag.kind === 'beat-boundary') {
+        const left = project.beats[drag.boundaryIndex - 1];
+        const right = project.beats[drag.boundaryIndex];
+        const leftCollapsed = left?.kind === 'undecided' && left.endMs <= left.startMs;
+        const rightCollapsed = right?.kind === 'undecided' && right.endMs <= right.startMs;
+        edit.live((cur) => removeCollapsedUndecidedBeats(cur));
+        if (leftCollapsed && right && !rightCollapsed) {
+          onSelect({ type: 'beat', id: right.id });
+        } else if (rightCollapsed && left && !leftCollapsed) {
+          onSelect({ type: 'beat', id: left.id });
+        }
+      } else if (drag.kind === 'pending-create' && drag.pendingBeatId) {
+        const pending = project.beats.find((beat) => beat.id === drag.pendingBeatId);
+        if (pending) onSelect({ type: 'beat', id: pending.id });
+      } else if (drag.kind === 'duration-extend' && drag.pendingBeatId) {
+        const pending = project.beats.find((beat) => beat.id === drag.pendingBeatId);
+        if (pending) onSelect({ type: 'beat', id: pending.id });
+      }
+      edit.end();
+    }
     setDragging(false);
     setTip(null);
     if (!cancelled) {
@@ -454,11 +659,15 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     }
     // Accept a double-click anywhere in the tension plot: the new point lands at the
     // clicked time/value. Double-clicking on the curve likewise adds it right on the curve.
-    const t = xToTime(p.x, layout, project.durationMs);
+    const timeMs = xToTime(p.x, layout, project.durationMs);
     const v = yToTension(p.y, layout);
-    const result = addTensionPoint(project, t, v);
+    if (isTimeInLockedBeat(project, timeMs)) {
+      notify(t('该时间处于锁定区间内，不能添加控制点'), 'error');
+      return;
+    }
+    const result = addTensionPoint(project, timeMs, v);
     if (!result) {
-      notify('控制点太密了：与相邻点至少间隔 0.1 秒', 'error');
+      notify(t('控制点太密了：与相邻点至少间隔 0.1 秒'), 'error');
       return;
     }
     onEdit(result.project);
@@ -495,13 +704,13 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
     : null;
   const hoverEventLines = hoverPointInfo
     ? wrapTooltipText(
-        formatPointEventTooltip(hoverPointInfo.event),
+        formatPointEventTooltip(hoverPointInfo.event, language),
         POINT_HOVER_MAX_EVENT_WIDTH,
         POINT_HOVER_EVENT_FONT_SIZE,
       )
     : [];
   const hoverMetricText = hoverPointInfo
-    ? formatPointMetricTooltip(project.tension.label, hoverPointInfo.v)
+    ? formatPointMetricTooltip(project.tension.label, hoverPointInfo.v, language)
     : '';
   const pointHoverWidth =
     Math.max(
@@ -536,7 +745,7 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
       viewBox={`0 0 ${layout.width} ${layout.height}`}
       width="100%"
       role="img"
-      aria-label={`${project.title || '关卡节奏图'} — 可编辑节奏图`}
+      aria-label={t('{title} — 可编辑节奏图', { title: project.title || t('关卡节奏图') })}
       preserveAspectRatio="xMidYMid meet"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -560,15 +769,34 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
       }}
       onDoubleClick={handleDoubleClick}
     >
-      <ChartVisuals project={project} layout={layout} idPrefix="chart" />
+      <ChartVisuals project={project} layout={layout} idPrefix="chart" tone={tone} language={language} />
 
       {/* Boundary hit zones */}
       <g data-layer="hit-zones">
+        {project.beats
+          .filter((beat) => beat.locked)
+          .map((beat) => (
+            <rect
+              key={`lm-${beat.id}`}
+              className="locked-beat-hit"
+              data-locked-beat-hit={beat.id}
+              x={timeToX(beat.startMs, layout, project.durationMs)}
+              y={layout.beatTop}
+              width={
+                timeToX(beat.endMs, layout, project.durationMs) -
+                timeToX(beat.startMs, layout, project.durationMs)
+              }
+              height={layout.beatHeight}
+              fill="transparent"
+            />
+          ))}
         {project.beats.map((beat, i) =>
           i === 0 ? null : (
             <rect
               key={`bh-${beat.id}`}
-              className="boundary-hit"
+              className={`boundary-hit${
+                project.beats[i - 1].locked || beat.locked ? ' is-locked' : ''
+              }`}
               x={timeToX(beat.startMs, layout, project.durationMs) - BOUNDARY_HIT_RADIUS}
               y={layout.beatTop - 2}
               width={BOUNDARY_HIT_RADIUS * 2}
@@ -577,6 +805,18 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
             />
           ),
         )}
+        <rect
+          key="beat-end-boundary"
+          className="boundary-hit"
+          data-boundary-zone="beat-end"
+          x={layout.plotRight - BOUNDARY_HIT_RADIUS}
+          y={layout.beatTop - 2}
+          width={BOUNDARY_HIT_RADIUS * 2}
+          height={layout.beatHeight + 4}
+          fill="transparent"
+        >
+          <title>{t('向右拖动延长关卡总时长，新增部分为待定区间')}</title>
+        </rect>
         {project.environments.map((env, i) =>
           i === 0 ? null : (
             <rect
@@ -593,7 +833,7 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
         {project.tension.points.map((pt) => (
           <circle
             key={`ph-${pt.id}`}
-            className="point-hit"
+            className={`point-hit${isPointLocked(project, pt) ? ' is-locked' : ''}`}
             cx={timeToX(pt.t, layout, project.durationMs)}
             cy={tensionToY(pt.v, layout)}
             r={pointHitRadius(project)}
@@ -601,6 +841,27 @@ export function ChartEditor({ project, selection, edit, onEdit, onSelect, notify
           />
         ))}
       </g>
+
+      {/* Lock badges (editor-only, never exported) */}
+      {project.beats.some((beat) => beat.locked) ? (
+        <g data-layer="lock-badges" pointerEvents="none">
+          {project.beats
+            .filter((beat) => beat.locked)
+            .map((beat) => {
+              const startX = timeToX(beat.startMs, layout, project.durationMs);
+              const endX = timeToX(beat.endMs, layout, project.durationMs);
+              const x = Math.max(startX + 2, endX - 24);
+              const y = layout.beatTop + 8;
+              return (
+                <g key={`lock-badge-${beat.id}`} data-lock-badge={beat.id} transform={`translate(${x} ${y})`}>
+                  <rect width="18" height="18" rx="4" fill="#ffffff" opacity="0.92" stroke={COLORS.accent} strokeWidth="1.2" />
+                  <rect x="4" y="8" width="10" height="8" rx="2" fill="none" stroke={COLORS.accent} strokeWidth="1.6" />
+                  <path d="M6 8V6a3 3 0 0 1 6 0v2" fill="none" stroke={COLORS.accent} strokeWidth="1.6" strokeLinecap="round" />
+                </g>
+              );
+            })}
+        </g>
+      ) : null}
 
       {/* Selection outlines (never exported) */}
       <g data-layer="selection" pointerEvents="none">

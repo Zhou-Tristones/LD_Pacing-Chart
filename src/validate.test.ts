@@ -26,7 +26,7 @@ describe('project import validation', () => {
       beats: [{ startMs: 0, endMs: 10000 }],
       environments: [{ startMs: 0, endMs: 10000 }],
     });
-    expect(parsed.version).toBe(7);
+    expect(parsed.version).toBe(13);
     expect(parsed.title).toBe('未命名关卡');
     expect(parsed.beats[0]).toMatchObject({
       startMs: 0,
@@ -37,7 +37,13 @@ describe('project import validation', () => {
       enemies: [],
     });
     expect(parsed.beats[0].id).toBeTruthy();
-    expect(parsed.environments[0]).toMatchObject({ startMs: 0, endMs: 10000, label: '', color: '#dbe2ea' });
+    expect(parsed.environments[0]).toMatchObject({
+      startMs: 0,
+      endMs: 10000,
+      kind: 'environment',
+      label: '',
+      color: '#dbe2ea',
+    });
     expect(parsed.environments[0].id).toBeTruthy();
     expect(parsed.tension.points).toEqual([]);
     expect(parsed.tension.strokeWidth).toBe(5.5);
@@ -108,7 +114,7 @@ describe('project import validation', () => {
     legacy.tension.strokeWidth = 16;
     legacy.tension.pointRadius = 20;
     const migrated = parseProject(legacy);
-    expect(migrated.version).toBe(7);
+    expect(migrated.version).toBe(13);
     expect(migrated.tension.strokeWidth).toBe(10);
     expect(migrated.tension.pointRadius).toBe(12);
 
@@ -187,20 +193,20 @@ describe('project import validation', () => {
   });
 
   it('rejects unsupported versions and malformed roots', () => {
-    expectInvalid((d) => { d.version = 8; });
+    expectInvalid((d) => { d.version = 14; });
     expectInvalid((d) => { d.version = '2'; });
     expectInvalid((d) => { d.durationMs = 0; });
     expectInvalid((d) => { d.beats = []; });
     expectInvalid((d) => { d.environments = []; });
   });
 
-  it('drops the legacy showAxes option and writes version 7', () => {
-    for (const version of [3, 4, 5, 6, 7]) {
+  it('drops the legacy showAxes option and writes version 13', () => {
+    for (const version of [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) {
       const legacy = clone(makeSampleProject()) as Record<string, any>;
       legacy.version = version;
       legacy.display.showAxes = version === 3 ? false : true;
       const parsed = parseProject(legacy);
-      expect(parsed.version).toBe(7);
+      expect(parsed.version).toBe(13);
       expect('showAxes' in parsed.display).toBe(false);
       expect(parsed.display).toEqual({
         showTitle: false,
@@ -217,7 +223,7 @@ describe('project import validation', () => {
       environments: [{ startMs: 0, endMs: 10000 }],
       display: { showAxes: false },
     });
-    expect(minimal.version).toBe(7);
+    expect(minimal.version).toBe(13);
     expect('showAxes' in minimal.display).toBe(false);
     expect(minimal.display.showMinuteGrid).toBe(true);
     expect(minimal.display.showMetricScale).toBe(true);
@@ -228,12 +234,12 @@ describe('project import validation', () => {
     legacy.version = 4;
     delete legacy.display.showMetricScale;
     const parsed = parseProject(legacy);
-    expect(parsed.version).toBe(7);
+    expect(parsed.version).toBe(13);
     expect(parsed.display.showMetricScale).toBe(true);
 
     legacy.display.showMetricScale = false;
     const parsedOff = parseProject(legacy);
-    expect(parsedOff.version).toBe(7);
+    expect(parsedOff.version).toBe(13);
     expect(parsedOff.display.showMetricScale).toBe(false);
 
     const minimal = parseProject({
@@ -250,7 +256,7 @@ describe('project import validation', () => {
     legacy.version = 5;
     delete legacy.enemyPresets;
     const parsed = parseProject(legacy);
-    expect(parsed.version).toBe(7);
+    expect(parsed.version).toBe(13);
     expect(parsed.enemyPresets).toEqual(['MELEE', 'RANGE', 'MID-BOSS', 'SNIPER', 'BOSS']);
 
     const minimal = parseProject({
@@ -277,19 +283,19 @@ describe('project import validation', () => {
     expectInvalid((d) => { d.enemyPresets = ['一'.repeat(25)]; });
   });
 
-  it('imports trimmed point events, drops empty ones and migrates older files to version 7', () => {
+  it('imports trimmed point events, drops empty ones and migrates older files to version 13', () => {
     const draft = clone(makeSampleProject());
     draft.tension.points[1].event = '  首次   遭遇精英敌人  ';
     draft.tension.points[2].event = '   ';
     const parsed = parseProject(draft);
-    expect(parsed.version).toBe(7);
+    expect(parsed.version).toBe(13);
     expect(parsed.tension.points[1].event).toBe('首次 遭遇精英敌人');
     expect('event' in parsed.tension.points[2]).toBe(false);
 
     const older = clone(makeSampleProject()) as Record<string, any>;
     older.version = 6;
     const migrated = parseProject(older);
-    expect(migrated.version).toBe(7);
+    expect(migrated.version).toBe(13);
     expect(migrated.tension.points.every((p) => !('event' in p))).toBe(true);
   });
 
@@ -301,6 +307,69 @@ describe('project import validation', () => {
     const max = clone(makeSampleProject());
     max.tension.points[0].event = '一'.repeat(80);
     expect(parseProject(max).tension.points[0].event).toBe('一'.repeat(80));
+  });
+
+  it('accepts undecided beats without a custom colour', () => {
+    const draft = clone(makeSampleProject());
+    draft.beats[1].kind = 'undecided';
+    draft.beats[1].color = '#123456';
+    const parsed = parseProject(draft);
+    expect(parsed.beats[1].kind).toBe('undecided');
+    expect('color' in parsed.beats[1]).toBe(false);
+
+    const older = clone(makeSampleProject()) as Record<string, any>;
+    older.version = 7;
+    older.beats[0].kind = 'undecided';
+    const migrated = parseProject(older);
+    expect(migrated.version).toBe(13);
+    expect(migrated.beats[0].kind).toBe('undecided');
+  });
+
+  it('defaults older environments to the decided kind and migrates to version 13', () => {
+    const older = clone(makeSampleProject()) as Record<string, any>;
+    older.version = 8;
+    delete older.environments[1].kind;
+    const parsed = parseProject(older);
+    expect(parsed.version).toBe(13);
+    expect(parsed.environments[1].kind).toBe('environment');
+    expect(parsed.environments[1].color).toBeTruthy();
+  });
+
+  it('accepts undecided environments without a custom colour', () => {
+    const draft = clone(makeSampleProject());
+    draft.environments[1].kind = 'undecided';
+    draft.environments[1].color = '#123456';
+    draft.environments[1].label = '';
+    const parsed = parseProject(draft);
+    expect(parsed.version).toBe(13);
+    expect(parsed.environments[1].kind).toBe('undecided');
+    expect(parsed.environments[1].label).toBe('');
+    expect('color' in parsed.environments[1]).toBe(false);
+
+    const labeled = clone(makeSampleProject());
+    labeled.environments[0].kind = 'undecided';
+    expect(parseProject(labeled).environments[0].kind).toBe('undecided');
+    expect('color' in parseProject(labeled).environments[0]).toBe(false);
+  });
+
+  it('rejects invalid environment kinds', () => {
+    expectInvalid((d) => { d.environments[0].kind = 'boss'; });
+    expectInvalid((d) => { d.environments[0].kind = 42; });
+    expectInvalid((d) => { d.environments[0].kind = null; });
+  });
+
+  it('keeps an optional environment note and migrates version 9 files to version 13', () => {
+    const draft = clone(makeSampleProject()) as Record<string, any>;
+    draft.version = 9;
+    draft.environments[1].note = '  洞穴细节  ';
+    const parsed = parseProject(draft);
+    expect(parsed.version).toBe(13);
+    expect(parsed.environments[1].note).toBe('  洞穴细节  ');
+    expect(parsed.environments[0].note).toBeUndefined();
+
+    const invalid = clone(makeSampleProject()) as Record<string, any>;
+    invalid.environments[1].note = 42;
+    expect('note' in parseProject(invalid).environments[1]).toBe(false);
   });
 
   it('rejects gaps, overlaps and invalid beat/environment fields', () => {
@@ -327,8 +396,33 @@ describe('project import validation', () => {
     expectInvalid((d) => { d.tension.points[0].v = 10.1; });
     expectInvalid((d) => { d.tension.points[0].v = -0.1; });
     expectInvalid((d) => { d.tension.points[0].v = 'high'; });
+    expectInvalid((d) => { d.tension.points[0].label = 42; });
+    expectInvalid((d) => { d.tension.points[0].label = '一'.repeat(41); });
     expectInvalid((d) => { d.tension.points[1].t = d.tension.points[0].t; });
     expectInvalid((d) => { d.display = []; });
+  });
+
+  it('imports trimmed optional control-point labels and backfills older files without them', () => {
+    const draft = clone(makeSampleProject()) as Record<string, any>;
+    draft.version = 12;
+    draft.tension.points[0].label = '  Boss   登场  ';
+    const parsed = parseProject(draft);
+    expect(parsed.version).toBe(13);
+    expect(parsed.tension.points[0].label).toBe('Boss 登场');
+
+    const blankLabel = clone(makeSampleProject()) as Record<string, any>;
+    blankLabel.tension.points[0].label = '   ';
+    expect('label' in parseProject(blankLabel).tension.points[0]).toBe(false);
+
+    const older = clone(makeSampleProject()) as Record<string, any>;
+    older.version = 12;
+    const migrated = parseProject(older);
+    expect(migrated.version).toBe(13);
+    expect('label' in migrated.tension.points[0]).toBe(false);
+
+    const current = clone(makeSampleProject());
+    current.tension.points[0].label = '存档点';
+    expect(parseProject(current).tension.points[0].label).toBe('存档点');
   });
 
   it('normalizes enemy counts and optional colors', () => {
@@ -347,6 +441,57 @@ describe('project import validation', () => {
     expect(parsed.beats[0].note).toBe('note');
     expect(parsed.tension.points[0].v).toBe(7.1);
     expect(parsed.tension.points.every((p) => p.v >= 0 && p.v <= 10)).toBe(true);
+  });
+
+  it('keeps beat locks and boundary owners while dropping stale ownership on import', () => {
+    const draft = clone(makeSampleProject()) as Record<string, any>;
+    draft.version = 10;
+    draft.beats[1].locked = true;
+    draft.beats[2].locked = false;
+    draft.tension.points.find((point: Record<string, any>) => point.t === 4566).ownerBeatId = 'beat-1';
+    draft.tension.points.find((point: Record<string, any>) => point.t === 0).ownerBeatId = 'missing-beat';
+    draft.tension.points.push({
+      id: 'pt-boundary',
+      t: draft.beats[1].startMs,
+      v: 4,
+      ownerBeatId: draft.beats[1].id,
+    });
+
+    const parsed = parseProject(draft);
+    expect(parsed.version).toBe(13);
+    expect(parsed.beats[1].locked).toBe(true);
+    expect(parsed.beats[2].locked).toBeUndefined();
+    const boundary = parsed.tension.points.find((point) => point.t === draft.beats[1].startMs)!;
+    expect(boundary.ownerBeatId).toBe(draft.beats[1].id);
+    expect(parsed.tension.points.find((point) => point.t === 4566)!.ownerBeatId).toBeUndefined();
+    expect(parsed.tension.points.find((point) => point.t === 0)!.ownerBeatId).toBeUndefined();
+  });
+
+  it('rejects invalid beat lock and control point owner fields', () => {
+    expectInvalid((d) => { d.beats[1].locked = 'yes'; });
+    expectInvalid((d) => { d.beats[1].kind = 'undecided'; d.beats[1].locked = true; });
+    expectInvalid((d) => { d.tension.points[0].ownerBeatId = 42; });
+  });
+
+  it('defaults old snap steps to 1 second and validates the allowed snap steps', () => {
+    const legacy = clone(makeSampleProject()) as Record<string, any>;
+    legacy.version = 11;
+    delete legacy.snapMs;
+    const parsed = parseProject(legacy);
+    expect(parsed.version).toBe(13);
+    expect(parsed.snapMs).toBe(1000);
+
+    for (const step of [1000, 5000, 10000, 30000, 60000]) {
+      const custom = clone(makeSampleProject()) as Record<string, any>;
+      custom.snapMs = step;
+      expect(parseProject(custom).snapMs).toBe(step);
+    }
+
+    expectInvalid((d) => { d.snapMs = 0; });
+    expectInvalid((d) => { d.snapMs = 500; });
+    expectInvalid((d) => { d.snapMs = 1500; });
+    expectInvalid((d) => { d.snapMs = '5000'; });
+    expectInvalid((d) => { d.snapMs = null; });
   });
 
   it('tryParseProject returns null for invalid data', () => {
