@@ -5335,3 +5335,167 @@ html {
     display: none;
   }
 }
+
+/* --- enemy palette dock */
+.enemy-dock {
+  position: relative;
+  display: grid;
+  flex: 0 0 auto;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 5px 14px;
+  align-items: center;
+  max-height: min(190px, 38%);
+  padding: 8px 12px 8px 14px;
+  overflow-y: auto;
+  background: var(--panel-soft, var(--panel));
+  border-top: 1px solid var(--line-strong);
+  box-shadow: 0 -8px 20px color-mix(in srgb, #000 18%, transparent);
+}
+
+.enemy-dock::before {
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 72px;
+  height: 2px;
+  content: '';
+  background: var(--accent);
+}
+
+.enemy-dock.is-locked::before {
+  background: var(--faint);
+}
+
+.enemy-dock-head {
+  display: flex;
+  grid-row: 1 / span 2;
+  flex-direction: column;
+  gap: 1px;
+  align-items: flex-start;
+  align-self: center;
+  min-width: 116px;
+  padding-right: 14px;
+  border-right: 1px solid var(--line);
+}
+
+.enemy-dock-kicker {
+  font-family: var(--mono-font);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--accent-strong);
+}
+
+.enemy-dock-head h2 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.enemy-dock-target {
+  font-family: var(--mono-font);
+  font-size: 9px;
+  line-height: 1.4;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.enemy-dock-body {
+  display: flex;
+  grid-column: 2;
+  flex-wrap: wrap;
+  gap: 7px 12px;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.enemy-dock-body:disabled {
+  opacity: 0.55;
+}
+
+.enemy-dock .preset-row {
+  flex: 1 1 300px;
+  gap: 7px 8px;
+  align-items: center;
+  min-width: 0;
+  padding-top: 0;
+  margin-bottom: 0;
+}
+
+.enemy-dock .preset-row .btn-small {
+  height: 24px;
+  padding: 0 13px 0 9px;
+}
+
+.enemy-dock .preset-empty {
+  padding: 2px 0;
+  font-size: 11px;
+  white-space: normal;
+}
+
+.enemy-dock .add-row {
+  flex: 0 1 216px;
+  gap: 5px;
+  align-items: center;
+  min-width: 160px;
+  margin-bottom: 0;
+}
+
+.enemy-dock .add-row .field-input {
+  height: 26px;
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.enemy-dock .add-row .btn-small {
+  height: 26px;
+  padding: 0 10px;
+}
+
+.enemy-dock-hint {
+  grid-column: 2;
+  margin: 0;
+  font-size: 9.5px;
+  line-height: 1.45;
+  color: var(--faint);
+}
+
+@media (max-width: 1180px) {
+  .enemy-dock {
+    max-height: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .enemy-dock {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .enemy-dock-head {
+    display: flex;
+    grid-row: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    align-items: center;
+    padding: 0 0 6px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .enemy-dock-kicker {
+    display: none;
+  }
+
+  .enemy-dock-body,
+  .enemy-dock-hint {
+    grid-column: 1;
+  }
+}
