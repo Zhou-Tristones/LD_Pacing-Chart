@@ -7,6 +7,7 @@ describe('shortcut guide data', () => {
       '文件与编辑',
       '画布与吸附',
       '输入与下拉',
+      '界面与视图',
       '菜单、对话框与通用',
     ]);
     for (const group of SHORTCUT_GROUPS) {
@@ -56,6 +57,9 @@ describe('shortcut guide data', () => {
       'Tab',
       'Shift+Tab',
       'Space',
+      'Ctrl+=',
+      'Ctrl+-',
+      'Ctrl+0',
     ]) {
       expect(combos.has(expected), expected).toBe(true);
     }
