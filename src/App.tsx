@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { ChartEditor } from './components/ChartEditor';
 import { ExportDialog } from './components/ExportDialog';
+import { EnemyDock } from './components/EnemyDock';
 import { Inspector } from './components/Inspector';
 import { Outliner } from './components/Outliner';
 import { ProjectLibrary } from './components/ProjectLibrary';
@@ -1667,6 +1668,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
               </div>
             </div>
           </div>
+          <EnemyDock project={present} selection={selection} onEdit={applyImmediate} notify={notify} />
         </section>
 
         <Inspector

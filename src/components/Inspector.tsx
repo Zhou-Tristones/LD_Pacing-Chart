@@ -3,7 +3,6 @@ import type {
   FocusEvent as ReactFocusEvent,
   KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
-import { ENEMY_NAME_MAX_LENGTH } from '../enemies';
 import { formatTime, parseTime } from '../format';
 import { displayMetricLabel, getActiveLanguage, tr, type Language } from '../i18n';
 import {
@@ -15,8 +14,6 @@ import {
   envFill,
 } from '../layout';
 import {
-  addEnemyPreset,
-  addEnemyTag,
   mergeBeatLeft,
   mergeBeatRight,
   mergeEnvLeft,
@@ -28,7 +25,6 @@ import {
   moveTensionPoint,
   deleteBeat,
   deleteEnv,
-  removeEnemyPreset,
   removeEnemyTag,
   removeTensionPoint,
   setBeatLocked,
@@ -660,7 +656,6 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
   const locked = beat.locked === true;
   const nextBeat = index < total - 1 ? project.beats[index + 1] : null;
   const effectiveColor = beat.color ?? DEFAULT_BEAT_COLOR[beat.kind];
-  const [newEnemy, setNewEnemy] = useState('');
   const [collapsed, setCollapsed] = useState(false);
 
   function handleToggleLock() {
@@ -803,32 +798,6 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
         delete b.color;
       }),
     );
-  }
-
-  const hasEnemy = (name: string) =>
-    beat.enemies.some((tag) => tag.name.toLowerCase() === name.toLowerCase());
-
-  function addCustomEnemy() {
-    const name = newEnemy.trim();
-    if (!name) {
-      notify(tr("请输入敌人标签名称"), 'error');
-      return;
-    }
-    if (hasEnemy(name)) {
-      notify(tr("同一区间内已存在同名敌人标签"), 'error');
-      return;
-    }
-    onEdit((cur) => addEnemyPreset(addEnemyTag(cur, beat.id, name), name));
-    setNewEnemy('');
-  }
-
-  function addPresetEnemy(name: string) {
-    if (hasEnemy(name)) return;
-    onEdit((cur) => addEnemyTag(cur, beat.id, name));
-  }
-
-  function removePresetEnemy(name: string) {
-    onEdit((cur) => removeEnemyPreset(cur, name));
   }
 
   function commitEnemyName(tagId: string, raw: string): boolean {
@@ -1083,7 +1052,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
           <div className="field">
             <span className="field-label">{tr("敌人标签")}</span>
             {beat.enemies.length === 0 ? (
-              <p className="empty-text">{tr("还没有敌人标签。点击预设或输入自定义名称添加。")}</p>
+              <p className="empty-text">{tr("还没有敌人标签。可在画布下方的「添加敌人」面板中选择预设或输入自定义名称。")}</p>
             ) : (
               <ul className="enemy-list">
                 {beat.enemies.map((tag, tagIndex) => (
@@ -1146,77 +1115,6 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
                 ))}
               </ul>
             )}
-          </div>
-
-          <div className="field">
-            <span className="field-label">{tr("添加敌人")}</span>
-            <div className="preset-row">
-              {project.enemyPresets.length === 0 ? (
-                <span className="preset-empty">{tr("预设库为空，添加敌人时会自动收集到这里。")}</span>
-              ) : (
-                project.enemyPresets.map((name) => (
-                  <span key={name} className="enemy-preset">
-                    <button
-                      type="button"
-                      className="btn btn-small btn-preset"
-                      disabled={hasEnemy(name)}
-                      onClick={() => addPresetEnemy(name)}
-                      title={hasEnemy(name) ? tr("已添加") : tr("添加 {name}", { name })}
-                    >
-                      {name}
-                    </button>
-                    <button
-                      type="button"
-                      className="enemy-preset-delete"
-                      onClick={() => removePresetEnemy(name)}
-                      aria-label={tr("删除预设 {name}", { name })}
-                      title={tr("从预设库删除 {name}", { name })}
-                    >
-                      <svg
-                        className="enemy-preset-delete-icon"
-                        viewBox="0 0 12 12"
-                        width="8"
-                        height="8"
-                        aria-hidden="true"
-                        focusable="false"
-                      >
-                        <path
-                          d="M2.5 2.5 9.5 9.5M9.5 2.5 2.5 9.5"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                        />
-                      </svg>
-                    </button>
-                  </span>
-                ))
-              )}
-            </div>
-            <div className="add-row">
-              <input
-                type="text"
-                className="field-input"
-                value={newEnemy}
-                onChange={(e) => setNewEnemy(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    addCustomEnemy();
-                  }
-                }}
-                placeholder={tr("自定义标签…")}
-                aria-label={tr("自定义敌人标签名称")}
-                maxLength={ENEMY_NAME_MAX_LENGTH}
-                autoComplete="off"
-              />
-              <button type="button" className="btn btn-small" onClick={addCustomEnemy}>
-                {tr("添加")}
-              </button>
-            </div>
-            <p className="field-hint">
-              {tr("每个战斗 Beat 下方会显示一张敌人卡片：左列名称、右列数量（统一为 ×N，数量为 1 时也显示 ×1）。自定义添加的敌人会收入预设库，预设右上角的 × 只删除预设。")}
-            </p>
           </div>
 
         </>

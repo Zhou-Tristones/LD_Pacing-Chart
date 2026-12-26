@@ -270,6 +270,8 @@ const EN: Record<string, string> = {
   '切换类型会恢复该类型的默认颜色。': 'Switching type restores that type\'s default color.',
   '敌人标签': 'Enemy tags',
   '还没有敌人标签。点击预设或输入自定义名称添加。': 'No enemy tags yet. Click a preset or type a custom name to add one.',
+  '还没有敌人标签。可在画布下方的「添加敌人」面板中选择预设或输入自定义名称。':
+    'No enemy tags yet. Use the Add enemy panel below the canvas to pick a preset or type a custom name.',
   '敌人标签名称 {name}': 'Enemy tag name {name}',
   '{name} 的数量，留空表示 1': '{name} quantity (blank means 1)',
   '上移 {name}': 'Move {name} up',
