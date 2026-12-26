@@ -13,8 +13,19 @@ import { ChartEditor } from './components/ChartEditor';
 import { ExportDialog } from './components/ExportDialog';
 import { Inspector } from './components/Inspector';
 import { Outliner } from './components/Outliner';
+import { ProjectLibrary } from './components/ProjectLibrary';
+import { SaveAsDialog } from './components/SaveAsDialog';
 import { ShortcutGuide } from './components/ShortcutGuide';
 import { ViewportToolbar } from './components/ViewportToolbar';
+import {
+  desktopErrorMessage,
+  getDesktopApi,
+  type DesktopExternalFile,
+  type DesktopProjectSummary,
+  type DesktopTrashItem,
+  type LibraryViewMode,
+} from './desktop/api';
+import { parsePchartText } from './desktop/pchart';
 import { downloadBlob } from './export';
 import { clamp, formatTime, sanitizeFilename } from './format';
 import { formatTensionValue } from './tension';
@@ -240,6 +251,7 @@ function MenuItem({
 }
 
 export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
+  const desktop = getDesktopApi();
   const [present, setPresent] = useState<Project>(() => loadInitialProject());
   const historyRef = useRef<History>({ past: [], present, future: [] });
   const sessionRef = useRef<{ base: Project } | null>(null);
@@ -251,6 +263,23 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     selectionRef.current = next;
     setSelectionState(next);
   }, []);
+  const [desktopRoute, setDesktopRoute] = useState<'boot' | 'onboarding' | 'library' | 'editor'>(
+    desktop ? 'boot' : 'editor',
+  );
+  const [workingDirectory, setWorkingDirectory] = useState<string | null>(null);
+  const [defaultWorkingDirectory, setDefaultWorkingDirectory] = useState('');
+  const [viewMode, setViewMode] = useState<LibraryViewMode>('grid');
+  const [libraryItems, setLibraryItems] = useState<DesktopProjectSummary[]>([]);
+  const [trashItems, setTrashItems] = useState<DesktopTrashItem[]>([]);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [activeFileName, setActiveFileName] = useState<string | null>(null);
+  const [saveAsOpen, setSaveAsOpen] = useState(false);
+  const activeFileRef = useRef<string | null>(null);
+  const pendingSaveRef = useRef<{ fileName: string; project: Project } | null>(null);
+  const desktopSaveTimerRef = useRef<number | null>(null);
+  const skipDesktopSaveRef = useRef(false);
+  const desktopInitializedRef = useRef(false);
+  const handleExternalFileRef = useRef<(file: DesktopExternalFile) => Promise<void>>(async () => {});
 
   const [zoom, setZoom] = useState(100);
   const zoomRef = useRef(100);
@@ -478,8 +507,38 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     if (!exists) select(null);
   }, [present, selection, select]);
 
-  // Debounced autosave in this browser.
+  // Debounced autosave: to the active .pchart file on desktop, or to this browser on the web.
   useEffect(() => {
+    if (desktop) {
+      if (desktopRoute !== 'editor' || !activeFileRef.current) return;
+      if (skipDesktopSaveRef.current) {
+        skipDesktopSaveRef.current = false;
+        return;
+      }
+      const fileName = activeFileRef.current;
+      setSaveState('saving');
+      pendingSaveRef.current = { fileName, project: present };
+      if (desktopSaveTimerRef.current !== null) window.clearTimeout(desktopSaveTimerRef.current);
+      desktopSaveTimerRef.current = window.setTimeout(() => {
+        desktopSaveTimerRef.current = null;
+        const pending = pendingSaveRef.current;
+        if (!pending) return;
+        pendingSaveRef.current = null;
+        void desktop
+          .saveProject(pending.fileName, pending.project)
+          .then(() => setSaveState('saved'))
+          .catch((error: unknown) => {
+            setSaveState('error');
+            notify(t('自动保存失败：{message}', { message: desktopErrorMessage(error) }), 'error');
+          });
+      }, 450);
+      return () => {
+        if (desktopSaveTimerRef.current !== null) {
+          window.clearTimeout(desktopSaveTimerRef.current);
+          desktopSaveTimerRef.current = null;
+        }
+      };
+    }
     setSaveState('saving');
     const timer = window.setTimeout(() => {
       try {
@@ -490,7 +549,8 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       }
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [present]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [present, desktop, desktopRoute, activeFileName]);
 
   const replaceProject = useCallback(
     (next: Project, message?: string) => {
@@ -525,14 +585,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     if (!file) return;
     try {
       const text = await file.text();
-      let data: unknown;
-      try {
-        data = JSON.parse(text);
-      } catch {
-        notify(t('无法读取：文件不是有效的 JSON'), 'error');
-        return;
-      }
-      const project = tryParseProject(data);
+      const project = parsePchartText(text);
       if (!project) {
         notify(t('无法打开：文件不是有效的节奏图工程'), 'error');
         return;
@@ -542,6 +595,452 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       notify(error instanceof Error ? t(error.message) : t('打开文件失败'), 'error');
     }
   }
+
+  const desktopFailure = useCallback(
+    (prefix: string, error: unknown) => {
+      notify(t(prefix, { message: desktopErrorMessage(error) }), 'error');
+    },
+    [notify, t],
+  );
+
+  const refreshLibrary = useCallback(async () => {
+    if (!desktop) return;
+    setLibraryLoading(true);
+    try {
+      const [projects, trash] = await Promise.all([desktop.listProjects(), desktop.listTrash()]);
+      setLibraryItems(projects);
+      setTrashItems(trash);
+    } catch (error) {
+      desktopFailure('读取项目库失败：{message}', error);
+    } finally {
+      setLibraryLoading(false);
+    }
+  }, [desktop, desktopFailure]);
+
+  const cancelPendingDesktopSave = useCallback(() => {
+    if (desktopSaveTimerRef.current !== null) {
+      window.clearTimeout(desktopSaveTimerRef.current);
+      desktopSaveTimerRef.current = null;
+    }
+    pendingSaveRef.current = null;
+  }, []);
+
+  const flushDesktopSave = useCallback(async () => {
+    if (!desktop) return;
+    if (desktopSaveTimerRef.current !== null) {
+      window.clearTimeout(desktopSaveTimerRef.current);
+      desktopSaveTimerRef.current = null;
+    }
+    const pending = pendingSaveRef.current;
+    if (!pending) return;
+    pendingSaveRef.current = null;
+    await desktop.saveProject(pending.fileName, pending.project);
+    setSaveState('saved');
+  }, [desktop]);
+
+  const loadDesktopProject = useCallback(
+    async (fileName: string, options?: { quiet?: boolean }): Promise<boolean> => {
+      if (!desktop) return false;
+      try {
+        const file = await desktop.readProject(fileName);
+        const project = parsePchartText(file.text);
+        if (!project) throw new Error('文件不是有效的节奏图工程');
+        cancelPendingDesktopSave();
+        skipDesktopSaveRef.current = true;
+        sessionRef.current = null;
+        const history = historyRef.current;
+        history.past = [];
+        history.present = project;
+        history.future = [];
+        setPresent(project);
+        bumpHistory();
+        select(null);
+        activeFileRef.current = fileName;
+        setActiveFileName(fileName);
+        setSaveState('saved');
+        setExportOpen(false);
+        setGuideOpen(false);
+        setSaveAsOpen(false);
+        setDesktopRoute('editor');
+        if (!options?.quiet) {
+          notify(t('已打开「{name}」', { name: project.title || fileName }));
+        }
+        return true;
+      } catch (error) {
+        desktopFailure('无法打开：{message}', error);
+        return false;
+      }
+    },
+    [bumpHistory, cancelPendingDesktopSave, desktop, desktopFailure, notify, select, t],
+  );
+
+  const saveDesktopNow = useCallback(async () => {
+    if (!desktop) return;
+    const fileName = activeFileRef.current;
+    if (!fileName) {
+      setSaveAsOpen(true);
+      return;
+    }
+    cancelPendingDesktopSave();
+    try {
+      await desktop.saveProject(fileName, historyRef.current.present);
+      setSaveState('saved');
+      notify(t('已保存项目'));
+    } catch (error) {
+      setSaveState('error');
+      desktopFailure('保存失败：{message}', error);
+    }
+  }, [cancelPendingDesktopSave, desktop, desktopFailure, notify, t]);
+
+  const saveDesktopProjectAs = useCallback(
+    async (desiredName: string) => {
+      if (!desktop) return;
+      try {
+        cancelPendingDesktopSave();
+        const result = await desktop.saveProjectAs(desiredName, historyRef.current.present);
+        skipDesktopSaveRef.current = true;
+        activeFileRef.current = result.fileName;
+        setActiveFileName(result.fileName);
+        setSaveState('saved');
+        setSaveAsOpen(false);
+        await refreshLibrary();
+        notify(t('已另存为「{name}」', { name: result.item.title }));
+      } catch (error) {
+        desktopFailure('另存为失败：{message}', error);
+      }
+    },
+    [cancelPendingDesktopSave, desktop, desktopFailure, notify, refreshLibrary, t],
+  );
+
+  const handleExternalFile = useCallback(
+    async (file: DesktopExternalFile) => {
+      if (!desktop) return;
+      if (file.existing && file.fileName) {
+        if (activeFileRef.current && activeFileRef.current !== file.fileName) {
+          try {
+            await flushDesktopSave();
+          } catch (error) {
+            setSaveState('error');
+            desktopFailure('保存失败：{message}', error);
+            return;
+          }
+        }
+        await loadDesktopProject(file.fileName);
+        return;
+      }
+      const project = parsePchartText(file.text);
+      if (!project) {
+        notify(t('无法打开「{name}」：文件不是有效的节奏图工程', { name: file.sourceName }), 'error');
+        return;
+      }
+      try {
+        if (activeFileRef.current) {
+          await flushDesktopSave();
+        }
+        const desired = file.sourceName.replace(/\.(pchart|json)$/i, '') || '未命名关卡';
+        const result = await desktop.saveNewProject(project, desired);
+        await refreshLibrary();
+        await loadDesktopProject(result.fileName);
+      } catch (error) {
+        desktopFailure('导入失败：{message}', error);
+      }
+    },
+    [desktop, desktopFailure, flushDesktopSave, loadDesktopProject, notify, refreshLibrary, t],
+  );
+  handleExternalFileRef.current = handleExternalFile;
+
+  const importDesktopFiles = useCallback(async () => {
+    if (!desktop) return;
+    try {
+      if (activeFileRef.current) await flushDesktopSave();
+      const picked = await desktop.pickImportFiles();
+      if (picked.canceled) return;
+      let imported = 0;
+      let failed = 0;
+      let first: string | null = null;
+      for (const file of picked.files) {
+        const project = parsePchartText(file.text);
+        if (!project) {
+          failed += 1;
+          continue;
+        }
+        const desired = file.sourceName.replace(/\.(pchart|json)$/i, '') || '未命名关卡';
+        try {
+          const result = await desktop.saveNewProject(project, desired);
+          imported += 1;
+          first ??= result.fileName;
+        } catch {
+          failed += 1;
+        }
+      }
+      await refreshLibrary();
+      if (imported > 0 && failed > 0) {
+        notify(t('已导入 {imported} 个项目，{failed} 个文件无法导入', { imported, failed }));
+      } else if (imported > 0) {
+        notify(t('已导入 {imported} 个项目', { imported }));
+      } else if (failed > 0) {
+        notify(t('无法导入所选文件'), 'error');
+      }
+      if (imported > 0 && activeFileRef.current && first) {
+        await loadDesktopProject(first);
+      }
+    } catch (error) {
+      desktopFailure('导入失败：{message}', error);
+    }
+  }, [desktop, desktopFailure, flushDesktopSave, loadDesktopProject, notify, refreshLibrary, t]);
+
+  const createDesktopProject = useCallback(
+    async (kind: 'blank' | 'sample') => {
+      if (!desktop) return;
+      try {
+        if (activeFileRef.current) {
+          await flushDesktopSave();
+        }
+        const project = kind === 'sample' ? makeSampleProject() : makeBlankProject();
+        const desired = kind === 'sample' ? '关卡节奏示例' : '未命名关卡';
+        const result = await desktop.saveNewProject(project, desired);
+        await refreshLibrary();
+        await loadDesktopProject(result.fileName, { quiet: true });
+        notify(
+          t(kind === 'sample' ? '已新建示例项目「{name}」' : '已新建空白项目「{name}」', {
+            name: result.item.title,
+          }),
+        );
+      } catch (error) {
+        desktopFailure('新建失败：{message}', error);
+      }
+    },
+    [desktop, desktopFailure, flushDesktopSave, loadDesktopProject, notify, refreshLibrary, t],
+  );
+
+  const applyDesktopDirectory = useCallback(
+    async (directory: string) => {
+      if (!desktop) return;
+      try {
+        const state = await desktop.setWorkingDirectory(directory);
+        setWorkingDirectory(state.workingDirectory);
+        setDefaultWorkingDirectory(state.defaultWorkingDirectory);
+        setViewMode(state.viewMode);
+        cancelPendingDesktopSave();
+        activeFileRef.current = null;
+        setActiveFileName(null);
+        setDesktopRoute('library');
+        await refreshLibrary();
+        notify(t('已切换工作目录：{path}', { path: state.workingDirectory ?? directory }));
+        const launch = await desktop.getLaunchFile();
+        if (launch) await handleExternalFile(launch);
+      } catch (error) {
+        desktopFailure('设置工作目录失败：{message}', error);
+      }
+    },
+    [cancelPendingDesktopSave, desktop, desktopFailure, handleExternalFile, notify, refreshLibrary, t],
+  );
+
+  const pickDesktopDirectory = useCallback(async () => {
+    if (!desktop) return;
+    try {
+      const picked = await desktop.pickWorkingDirectory();
+      if (picked) await applyDesktopDirectory(picked);
+    } catch (error) {
+      desktopFailure('设置工作目录失败：{message}', error);
+    }
+  }, [applyDesktopDirectory, desktop, desktopFailure, t]);
+
+  const goBackToLibrary = useCallback(async () => {
+    if (!desktop) return;
+    try {
+      await flushDesktopSave();
+    } catch (error) {
+      setSaveState('error');
+      desktopFailure('保存失败：{message}', error);
+      return;
+    }
+    cancelPendingDesktopSave();
+    activeFileRef.current = null;
+    setActiveFileName(null);
+    sessionRef.current = null;
+    select(null);
+    setExportOpen(false);
+    setGuideOpen(false);
+    setSaveAsOpen(false);
+    setDesktopRoute('library');
+    await refreshLibrary();
+  }, [cancelPendingDesktopSave, desktop, desktopFailure, flushDesktopSave, refreshLibrary, select, t]);
+
+  const renameDesktopProject = useCallback(
+    async (fileName: string, newTitle: string): Promise<boolean> => {
+      if (!desktop) return false;
+      try {
+        await desktop.renameProject(fileName, newTitle);
+        if (activeFileRef.current === fileName) setPresent((current) => ({ ...current, title: newTitle }));
+        await refreshLibrary();
+        notify(t('已重命名为「{name}」', { name: newTitle }));
+        return true;
+      } catch (error) {
+        desktopFailure('重命名失败：{message}', error);
+        return false;
+      }
+    },
+    [desktop, desktopFailure, notify, refreshLibrary, t],
+  );
+
+  const moveDesktopToTrash = useCallback(
+    async (fileName: string): Promise<boolean> => {
+      if (!desktop) return false;
+      try {
+        const item = libraryItems.find((project) => project.fileName === fileName);
+        await desktop.moveToTrash(fileName);
+        await refreshLibrary();
+        notify(t('已将「{name}」移到回收站', { name: item?.title ?? fileName }));
+        return true;
+      } catch (error) {
+        desktopFailure('移入回收站失败：{message}', error);
+        return false;
+      }
+    },
+    [desktop, desktopFailure, libraryItems, notify, refreshLibrary, t],
+  );
+
+  const restoreDesktopItem = useCallback(
+    async (trashId: string): Promise<boolean> => {
+      if (!desktop) return false;
+      try {
+        const restored = await desktop.restoreFromTrash(trashId);
+        await refreshLibrary();
+        notify(t('已恢复「{name}」', { name: restored.title }));
+        return true;
+      } catch (error) {
+        desktopFailure('恢复失败：{message}', error);
+        return false;
+      }
+    },
+    [desktop, desktopFailure, notify, refreshLibrary, t],
+  );
+
+  const deleteDesktopItem = useCallback(
+    async (trashId: string): Promise<boolean> => {
+      if (!desktop) return false;
+      try {
+        await desktop.deletePermanently(trashId);
+        await refreshLibrary();
+        notify(t('已永久删除'));
+        return true;
+      } catch (error) {
+        desktopFailure('删除失败：{message}', error);
+        return false;
+      }
+    },
+    [desktop, desktopFailure, notify, refreshLibrary, t],
+  );
+
+  const emptyDesktopTrash = useCallback(async (): Promise<boolean> => {
+    if (!desktop) return false;
+    try {
+      await desktop.emptyTrash();
+      await refreshLibrary();
+      notify(t('回收站已清空'));
+      return true;
+    } catch (error) {
+      desktopFailure('清空回收站失败：{message}', error);
+      return false;
+    }
+  }, [desktop, desktopFailure, notify, refreshLibrary, t]);
+
+  const changeLibraryViewMode = useCallback(
+    async (mode: LibraryViewMode) => {
+      if (!desktop || mode === viewMode) return;
+      try {
+        const next = await desktop.setViewMode(mode);
+        setViewMode(next);
+      } catch (error) {
+        desktopFailure('切换视图失败：{message}', error);
+      }
+    },
+    [desktop, desktopFailure, viewMode, t],
+  );
+
+  const openDesktopFolder = useCallback(async () => {
+    if (!desktop) return;
+    try {
+      await desktop.openWorkingDirectory();
+    } catch (error) {
+      desktopFailure('打开文件夹失败：{message}', error);
+    }
+  }, [desktop, desktopFailure, t]);
+
+  const saveProjectAction = useCallback(() => {
+    if (desktop) void saveDesktopNow();
+    else saveJson();
+  }, [desktop, saveDesktopNow, saveJson]);
+
+  const openProjectAction = useCallback(() => {
+    if (desktop) void importDesktopFiles();
+    else fileInputRef.current?.click();
+  }, [desktop, importDesktopFiles]);
+
+  // Desktop boot: restore the working directory and project library, and accept files from the OS.
+  useEffect(() => {
+    if (!desktop || desktopInitializedRef.current) return;
+    desktopInitializedRef.current = true;
+    const off = desktop.onExternalFile((file) => {
+      void handleExternalFileRef.current(file);
+    });
+    let cancelled = false;
+    const boot = async () => {
+      try {
+        const state = await desktop.getState();
+        if (cancelled) return;
+        setDefaultWorkingDirectory(state.defaultWorkingDirectory);
+        setViewMode(state.viewMode);
+        setWorkingDirectory(state.workingDirectory);
+        if (!state.hasWorkingDirectory) {
+          setDesktopRoute('onboarding');
+          return;
+        }
+        setLibraryLoading(true);
+        try {
+          const [projects, trash] = await Promise.all([desktop.listProjects(), desktop.listTrash()]);
+          if (!cancelled) {
+            setLibraryItems(projects);
+            setTrashItems(trash);
+          }
+        } finally {
+          if (!cancelled) setLibraryLoading(false);
+        }
+        if (cancelled) return;
+        setDesktopRoute('library');
+        const launch = await desktop.getLaunchFile();
+        if (launch && !cancelled) await handleExternalFileRef.current(launch);
+      } catch (error) {
+        if (!cancelled) {
+          notify(t('读取本地项目库失败：{message}', { message: desktopErrorMessage(error) }), 'error');
+          setDesktopRoute('onboarding');
+        }
+      }
+    };
+    void boot();
+    const flushBeforeUnload = () => {
+      const pending = pendingSaveRef.current;
+      if (!pending) return;
+      pendingSaveRef.current = null;
+      try {
+        if (desktop.saveProjectSync) {
+          desktop.saveProjectSync(pending.fileName, pending.project);
+        } else {
+          void desktop.saveProject(pending.fileName, pending.project);
+        }
+      } catch {
+        // The window is unloading; nothing else can report this failure safely.
+      }
+    };
+    window.addEventListener('beforeunload', flushBeforeUnload);
+    return () => {
+      cancelled = true;
+      off();
+      window.removeEventListener('beforeunload', flushBeforeUnload);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desktop]);
 
   const deleteSelected = useCallback(() => {
     const sel = selectionRef.current;
@@ -626,7 +1125,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     }
 
     function onKeyDown(event: KeyboardEvent) {
-      if (exportOpen) return;
+      if (exportOpen || saveAsOpen) return;
       if (event.key === 'F1') {
         event.preventDefault();
         setGuideOpen(true);
@@ -649,12 +1148,12 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       }
       if (mod && key === 's') {
         event.preventDefault();
-        saveJson();
+        saveProjectAction();
         return;
       }
       if (mod && key === 'o') {
         event.preventDefault();
-        fileInputRef.current?.click();
+        openProjectAction();
         return;
       }
       if (mod || event.altKey) return;
@@ -680,7 +1179,18 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [deleteSelected, exportOpen, guideOpen, redo, saveJson, select, splitSelected, undo]);
+  }, [
+    deleteSelected,
+    exportOpen,
+    guideOpen,
+    openProjectAction,
+    redo,
+    saveAsOpen,
+    saveProjectAction,
+    select,
+    splitSelected,
+    undo,
+  ]);
 
   const history = historyRef.current;
   const canUndo = history.past.length > 0;
@@ -688,6 +1198,59 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
   const saveLabel =
     saveState === 'saved' ? t('已自动保存') : saveState === 'saving' ? t('保存中…') : t('自动保存失败');
   const selectionText = describeSelection(present, selection, language);
+  const toastNode = toast ? (
+    <div
+      key={toast.id}
+      className={`toast toast-${toast.kind}`}
+      role={toast.kind === 'error' ? 'alert' : 'status'}
+    >
+      {toast.message}
+    </div>
+  ) : null;
+
+  if (desktop && desktopRoute !== 'editor') {
+    if (desktopRoute === 'boot') {
+      return (
+        <div className="app-shell library-shell library-boot-shell">
+          <div className="library-boot" role="status">
+            {t('正在载入本地项目库…')}
+          </div>
+        </div>
+      );
+    }
+    return (
+      <ProjectLibrary
+        onboarding={desktopRoute === 'onboarding'}
+        t={t}
+        language={language}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onToggleLanguage={toggleLanguage}
+        workingDirectory={workingDirectory}
+        defaultWorkingDirectory={defaultWorkingDirectory}
+        items={libraryItems}
+        trashItems={trashItems}
+        viewMode={viewMode}
+        loading={libraryLoading}
+        toast={toastNode}
+        onUseDefaultDirectory={() => void applyDesktopDirectory(defaultWorkingDirectory)}
+        onPickDirectory={pickDesktopDirectory}
+        onOpenFolder={openDesktopFolder}
+        onOpen={async (fileName) => {
+          await loadDesktopProject(fileName);
+        }}
+        onNewBlank={() => createDesktopProject('blank')}
+        onNewSample={() => createDesktopProject('sample')}
+        onImport={importDesktopFiles}
+        onSetViewMode={changeLibraryViewMode}
+        onRename={renameDesktopProject}
+        onMoveToTrash={moveDesktopToTrash}
+        onRestore={restoreDesktopItem}
+        onDeletePermanently={deleteDesktopItem}
+        onEmptyTrash={emptyDesktopTrash}
+      />
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -713,17 +1276,47 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
 
           <nav className="menubar-menus" aria-label={t('主菜单')}>
             <AppMenu label={t('文件')} ariaLabel={t('文件菜单')}>
+              {desktop ? (
+                <>
+                  <MenuItem label={t('返回项目库')} onClick={() => void goBackToLibrary()} />
+                  <div className="menu-sep" />
+                </>
+              ) : null}
               <MenuItem
                 label={t('新建空白关卡')}
-                onClick={() => replaceProject(makeBlankProject(), t('已新建空白关卡'))}
+                onClick={() => {
+                  if (desktop) void createDesktopProject('blank');
+                  else replaceProject(makeBlankProject(), t('已新建空白关卡'));
+                }}
               />
               <MenuItem
                 label={t('载入示例关卡')}
-                onClick={() => replaceProject(makeSampleProject(), t('已载入示例关卡'))}
+                onClick={() => {
+                  if (desktop) void createDesktopProject('sample');
+                  else replaceProject(makeSampleProject(), t('已载入示例关卡'));
+                }}
               />
               <div className="menu-sep" />
-              <MenuItem label={t('打开 JSON…')} shortcut="Ctrl+O" onClick={() => fileInputRef.current?.click()} />
-              <MenuItem label={t('保存 JSON')} shortcut="Ctrl+S" onClick={saveJson} />
+              {desktop ? (
+                <>
+                  <MenuItem
+                    label={t('导入项目文件…')}
+                    shortcut="Ctrl+O"
+                    onClick={() => void importDesktopFiles()}
+                  />
+                  <MenuItem label={t('保存项目')} shortcut="Ctrl+S" onClick={() => void saveDesktopNow()} />
+                  <MenuItem label={t('另存为…')} onClick={() => setSaveAsOpen(true)} />
+                </>
+              ) : (
+                <>
+                  <MenuItem
+                    label={t('打开 JSON…')}
+                    shortcut="Ctrl+O"
+                    onClick={() => fileInputRef.current?.click()}
+                  />
+                  <MenuItem label={t('保存 JSON')} shortcut="Ctrl+S" onClick={saveJson} />
+                </>
+              )}
               <div className="menu-sep" />
               <MenuItem label={t('导出图表…')} onClick={() => setExportOpen(true)} />
             </AppMenu>
@@ -753,7 +1346,10 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
             <span className="doc-title" title={present.title || t('未命名关卡')}>
               {present.title || t('未命名关卡')}
             </span>
-            <span className={`save-state save-${saveState}`} title={t('编辑内容自动保存在当前浏览器中')}>
+            <span
+              className={`save-state save-${saveState}`}
+              title={desktop ? t('编辑内容自动保存到工作目录') : t('编辑内容自动保存在当前浏览器中')}
+            >
               <i aria-hidden="true" />
               {saveLabel}
             </span>
@@ -762,6 +1358,29 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
 
         <div className="toolbar topbar-actions" role="toolbar" aria-label={t('主工具栏')}>
           <div className="toolbar-group">
+            {desktop ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-toolbar library-back-btn"
+                  onClick={() => void goBackToLibrary()}
+                  aria-label={t('返回项目库')}
+                  title={t('返回项目库（自动保存当前项目）')}
+                >
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
+                    <path
+                      d="M14.5 5 7.5 12l7 7M8 12h12"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                  <span>{t('项目库')}</span>
+                </button>
+                <span className="topbar-divider" aria-hidden="true" />
+              </>
+            ) : null}
             <button
               type="button"
               className="btn btn-icon btn-toolbar"
@@ -804,7 +1423,10 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
             <button
               type="button"
               className="btn btn-ghost btn-toolbar"
-              onClick={() => replaceProject(makeSampleProject(), t('已载入示例关卡'))}
+              onClick={() => {
+                if (desktop) void createDesktopProject('sample');
+                else replaceProject(makeSampleProject(), t('已载入示例关卡'));
+              }}
               title={t('载入参考图同款的 13 BEAT 示例')}
             >
               {t('示例')}
@@ -812,7 +1434,10 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
             <button
               type="button"
               className="btn btn-ghost btn-toolbar"
-              onClick={() => replaceProject(makeBlankProject(), t('已新建空白关卡'))}
+              onClick={() => {
+                if (desktop) void createDesktopProject('blank');
+                else replaceProject(makeBlankProject(), t('已新建空白关卡'));
+              }}
               title={t('新建空白关卡（可撤销）')}
             >
               {t('空白')}
@@ -820,16 +1445,16 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
             <button
               type="button"
               className="btn btn-ghost btn-toolbar"
-              onClick={() => fileInputRef.current?.click()}
-              title={t('打开 JSON 工程文件 (Ctrl+O)')}
+              onClick={openProjectAction}
+              title={desktop ? t('导入 .pchart 或旧版 JSON 文件 (Ctrl+O)') : t('打开 JSON 工程文件 (Ctrl+O)')}
             >
               {t('打开')}
             </button>
             <button
               type="button"
               className="btn btn-secondary btn-toolbar"
-              onClick={saveJson}
-              title={t('保存 JSON 工程文件 (Ctrl+S)')}
+              onClick={saveProjectAction}
+              title={desktop ? t('保存项目 (Ctrl+S)') : t('保存 JSON 工程文件 (Ctrl+S)')}
             >
               {t('保存')}
             </button>
@@ -876,7 +1501,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
           ref={fileInputRef}
           className="visually-hidden"
           type="file"
-          accept=".json,application/json"
+          accept=".pchart,.json,application/json"
           onChange={(event) => void handleFileChange(event)}
           aria-hidden="true"
           tabIndex={-1}
@@ -1007,15 +1632,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
         </div>
       </footer>
 
-      {toast ? (
-        <div
-          key={toast.id}
-          className={`toast toast-${toast.kind}`}
-          role={toast.kind === 'error' ? 'alert' : 'status'}
-        >
-          {toast.message}
-        </div>
-      ) : null}
+      {toastNode}
 
       {exportOpen ? (
         <ExportDialog
@@ -1027,6 +1644,16 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
       ) : null}
 
       {guideOpen ? <ShortcutGuide onClose={() => setGuideOpen(false)} language={language} /> : null}
+
+      {desktop && saveAsOpen ? (
+        <SaveAsDialog
+          t={t}
+          initialName={present.title || '未命名关卡'}
+          workingDirectory={workingDirectory}
+          onCancel={() => setSaveAsOpen(false)}
+          onConfirm={(name) => saveDesktopProjectAs(name)}
+        />
+      ) : null}
     </div>
   );
 }
