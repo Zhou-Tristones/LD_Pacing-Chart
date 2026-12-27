@@ -714,11 +714,6 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
         })}
       </div>
 
-      <p className="enemy-dock-hint">
-        {targetBeat
-          ? tr('左键预设 +1，右键预设 -1；拖到类别标签可改类别；右侧 × 会从预设库和所有 Beat 删除该敌人。')
-          : tr(inactiveHint)}
-      </p>
     </section>
   );
 }
