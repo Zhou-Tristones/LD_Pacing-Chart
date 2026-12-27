@@ -32,7 +32,6 @@ import {
   snapTimeMs,
 } from '../model';
 import { isPointLocked, isTimeInLockedBeat } from '../ownership';
-import { snapEnabledForDrag } from '../snapLock';
 import type { EditControls, Notify, Project, Selection, TensionPoint } from '../types';
 import { ChartVisuals, enemyCardLayouts, type EnemyCardLayout } from './ChartVisuals';
 import type { ChartTone } from '../chartTone';
@@ -59,8 +58,6 @@ export interface ChartEditorProps {
   /** Canvas palette, following the editor theme while exports stay light. */
   tone?: ChartTone;
   language?: Language;
-  /** Sticky snapping preference; when unlocked, Alt temporarily re-enables snapping. */
-  snapLocked?: boolean;
 }
 
 type DragState =
@@ -258,7 +255,6 @@ export function ChartEditor({
   onPickEnemy,
   tone = 'light',
   language = 'zh',
-  snapLocked = true,
 }: ChartEditorProps) {
   const t = (key: string, vars?: Record<string, string | number>) => translate(language, key, vars);
   const layout = useMemo(() => computeLayout(project), [project]);
@@ -558,7 +554,6 @@ export function ChartEditor({
     const p = clientToSvg(e.clientX, e.clientY);
     if (!p) return;
     const { base } = drag;
-    const snapping = snapEnabledForDrag(snapLocked, e.altKey);
 
     if (drag.kind === 'enemy-row') {
       const baseBeat = base.beats.find((b) => b.id === drag.beatId);
@@ -581,18 +576,12 @@ export function ChartEditor({
         const direction = raw >= drag.anchorMs ? 1 : -1;
         const steps = Math.round(Math.abs(raw - drag.anchorMs) / base.snapMs);
         target = drag.anchorMs + direction * steps * base.snapMs;
-      } else if (snapping) {
+      } else {
         const snapped = snapTimeMs(raw, base);
         target =
           raw >= drag.anchorMs
             ? Math.max(drag.anchorMs, snapped)
             : Math.min(drag.anchorMs, snapped);
-      } else {
-        const rounded = Math.round(clamp(raw, 0, base.durationMs));
-        target =
-          raw >= drag.anchorMs
-            ? Math.max(drag.anchorMs, rounded)
-            : Math.min(drag.anchorMs, rounded);
       }
       const preview = createPendingBeatByDrag(base, drag.boundaryIndex, target);
       drag.pendingBeatId = preview.pendingBeatId;
@@ -611,9 +600,7 @@ export function ChartEditor({
 
     if (drag.kind === 'duration-extend') {
       const raw = xToTime(p.x, layout, base.durationMs);
-      const target = snapping
-        ? snapEndExtensionMs(base, raw)
-        : Math.max(base.durationMs, Math.round(raw));
+      const target = snapEndExtensionMs(base, raw);
       const preview = target > base.durationMs ? extendDurationWithPendingBeat(base, target) : base;
       edit.live(preview);
       drag.pendingBeatId =
@@ -628,16 +615,14 @@ export function ChartEditor({
       const baseBeat = base.beats.find((b) => b.id === drag.beatId);
       if (!baseBeat) return;
       const rawStart = baseBeat.startMs + (xToTime(p.x, layout, base.durationMs) - drag.anchorTimeMs);
-      const snappedStart = snapping
-        ? snapTimeMs(rawStart, base, {
-            magnet: true,
-            toleranceMs: magnetToleranceMs(base, 10),
-            excludeBeatId: baseBeat.id,
-            // Locked Beats may enter or continue through the trailing extension zone;
-            // moveLockedBeat rejects or caps any movement that cannot be absorbed.
-            maxTimeMs: Number.POSITIVE_INFINITY,
-          })
-        : Math.round(rawStart);
+      const snappedStart = snapTimeMs(rawStart, base, {
+        magnet: true,
+        toleranceMs: magnetToleranceMs(base, 10),
+        excludeBeatId: baseBeat.id,
+        // Locked Beats may enter or continue through the trailing extension zone;
+        // moveLockedBeat rejects or caps any movement that cannot be absorbed.
+        maxTimeMs: Number.POSITIVE_INFINITY,
+      });
       const preview = moveLockedBeat(base, drag.beatId, snappedStart - baseBeat.startMs);
       const moved = preview.beats.find((b) => b.id === drag.beatId);
       if (!moved) return;
@@ -654,13 +639,11 @@ export function ChartEditor({
 
     if (drag.kind === 'beat-boundary') {
       const raw = xToTime(p.x, layout, base.durationMs);
-      const snap = snapping
-        ? snapTimeMs(raw, base, {
-            magnet: true,
-            toleranceMs: magnetToleranceMs(base, 10),
-            excludeBeatBoundaryIndex: drag.boundaryIndex,
-          })
-        : Math.round(clamp(raw, 0, base.durationMs));
+      const snap = snapTimeMs(raw, base, {
+        magnet: true,
+        toleranceMs: magnetToleranceMs(base, 10),
+        excludeBeatBoundaryIndex: drag.boundaryIndex,
+      });
       const preview = moveBeatBoundary(base, drag.boundaryIndex, snap, false);
       const t = preview.beats[drag.boundaryIndex - 1].endMs;
       edit.live((cur) => moveBeatBoundary(cur, drag.boundaryIndex, snap, false));
@@ -670,13 +653,11 @@ export function ChartEditor({
 
     if (drag.kind === 'env-boundary') {
       const raw = envXToTime(p.x, layout, base.durationMs);
-      const snap = snapping
-        ? snapTimeMs(raw, base, {
-            magnet: true,
-            toleranceMs: magnetToleranceMs(base, 10),
-            excludeEnvBoundaryIndex: drag.boundaryIndex,
-          })
-        : Math.round(clamp(raw, 0, base.durationMs));
+      const snap = snapTimeMs(raw, base, {
+        magnet: true,
+        toleranceMs: magnetToleranceMs(base, 10),
+        excludeEnvBoundaryIndex: drag.boundaryIndex,
+      });
       const preview = moveEnvBoundary(base, drag.boundaryIndex, snap);
       const t = preview.environments[drag.boundaryIndex - 1].endMs;
       edit.live((cur) => moveEnvBoundary(cur, drag.boundaryIndex, snap));
@@ -687,13 +668,11 @@ export function ChartEditor({
     const basePoint = base.tension.points.find((pt) => pt.id === drag.pointId);
     if (!basePoint) return;
     const raw = xToTime(p.x, layout, base.durationMs);
-    const snap = snapping
-      ? snapTimeMs(raw, base, {
-          magnet: true,
-          toleranceMs: magnetToleranceMs(base, 8),
-          excludePointId: drag.pointId,
-        })
-      : Math.round(clamp(raw, 0, base.durationMs));
+    const snap = snapTimeMs(raw, base, {
+      magnet: true,
+      toleranceMs: magnetToleranceMs(base, 8),
+      excludePointId: drag.pointId,
+    });
     const v = yToTension(p.y, layout);
     const preview = moveTensionPoint(base, drag.pointId, snap, v);
     const moved = preview.tension.points.find((pt) => pt.id === drag.pointId);

@@ -1247,8 +1247,9 @@ export function snapEndExtensionMs(project: Project, rawMs: number): number {
 }
 
 /**
- * Quantize a time to the project's snap grid. With `magnet` enabled (Alt), a nearby timeline
- * boundary or tension point within the pixel tolerance wins over the grid.
+ * Quantize a time to the project's snap grid. With `magnet` enabled by the caller (the editor
+ * always enables it for time drags), a nearby timeline boundary or tension point within the
+ * magnet tolerance wins over the grid.
  */
 export function snapTimeMs(rawMs: number, project: Project, opts: SnapOptions = {}): number {
   const d = project.durationMs;

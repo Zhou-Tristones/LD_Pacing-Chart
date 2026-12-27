@@ -1601,7 +1601,7 @@ function PointSection({ project, point, index, total, edit, onEdit, onSelect, no
         </button>
       </div>
       <p className="field-hint">
-        {tr("事件是可选的文字记录，随项目保存与导出，不参与图表绘制。直接双击曲线区的空白处或曲线上即可添加新控制点；拖动圆点可调整位置；按住 Alt 暂时关闭吸附。")}
+        {tr("事件是可选的文字记录，随项目保存与导出，不参与图表绘制。直接双击曲线区的空白处或曲线上即可添加新控制点；拖动圆点可调整位置；靠近边界、控制点或网格时会自动吸附。")}
       </p>
       </fieldset>
     </section>
@@ -1848,7 +1848,7 @@ export function Inspector({ project, selection, edit, onEdit, onSelect, notify }
                   <strong>{tr("加")}</strong>{tr("：在曲线区双击添加控制点；选中 BEAT 后按")} <kbd>S</kbd> {tr("在中点拆分。")}
                 </li>
                 <li>
-                  <strong>{tr("吸附")}</strong>{tr("：靠近分段边界、其它控制点或网格时自动吸附，按住")} <kbd>Alt</kbd> {tr("临时关闭。")}
+                  <strong>{tr("吸附")}</strong>{tr("：靠近分段边界、其它控制点或网格时自动吸附（始终开启），无需按住 Alt；Shift+Alt 拖动待定 Beat 时按吸附步长调整长度。")}
                 </li>
                 <li>
                   <strong>{tr("修改")}</strong>{tr("：右侧面板可直接输入起止时间与数值；一次拖动或一次输入只占一步撤销。")}
