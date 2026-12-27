@@ -29,7 +29,6 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: '画布与吸附',
     items: [
-      { keys: [['Alt', '拖动']], description: '吸附解锁时，拖动中临时开启磁吸与固定步长吸附' },
       { keys: [['Shift', '拖动']], description: '从两个已确定 Beat 的共享边界拖出待定 Beat' },
       { keys: [['Shift', 'Alt', '拖动']], description: '拖出待定 Beat 时，按吸附步长的倍数调整长度' },
       { keys: [['滚轮'], ['Ctrl', '滚轮']], description: '缩放画布（触控板双指捏合等同于 Ctrl+滚轮）' },

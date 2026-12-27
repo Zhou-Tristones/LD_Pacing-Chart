@@ -65,7 +65,6 @@ import {
 } from './model';
 import { isPointLocked } from './ownership';
 import { tryParseProject } from './validate';
-import { DEFAULT_SNAP_LOCKED } from './snapLock';
 import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clampZoom, nextWheelZoom } from './zoom';
 import type {
   EditControls,
@@ -526,8 +525,6 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
   const [language, setLanguage] = useState<Language>(() => loadLanguage());
   const [uiScale, setUiScale] = useState<UiScale>(() => loadUiScale());
   const uiScaleRef = useRef<UiScale>(uiScale);
-  // Snapping starts locked (1s grid by default) on every fresh page load; unlocking is session-only.
-  const [snapLocked, setSnapLocked] = useState(DEFAULT_SNAP_LOCKED);
   setActiveLanguage(language);
   const t = useCallback<Translate>((key, vars) => translate(language, key, vars), [language]);
 
@@ -570,9 +567,6 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     setLanguage(next);
   }, [language]);
 
-  const toggleSnapLocked = useCallback(() => {
-    setSnapLocked((locked) => !locked);
-  }, []);
   const toggleZoomLocked = useCallback(() => {
     setZoomLocked((locked) => !locked);
   }, []);
@@ -1692,7 +1686,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
 
           <div className="toolbar-spacer" />
           <span className="toolbar-hint">
-            {snapLocked ? t('拖动 · Shift+拖动 · 吸附已锁定') : t('拖动 · Shift+拖动 · Alt 临时吸附')}
+            {t('拖动 · Shift+拖动 · 自动吸附')}
           </span>
           <UiScaleControl t={t} uiScale={uiScale} onChange={changeUiScale} />
           <button
@@ -1823,8 +1817,6 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
             project={present}
             edit={edit}
             onEdit={applyImmediate}
-            snapLocked={snapLocked}
-            onToggleSnapLocked={toggleSnapLocked}
           />
 
           <div className="canvas-scroll" ref={scrollRef}>
@@ -1840,7 +1832,6 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
                   onPickEnemy={revealEnemyPreset}
                   tone={theme}
                   language={language}
-                  snapLocked={snapLocked}
                 />
               </div>
             </div>

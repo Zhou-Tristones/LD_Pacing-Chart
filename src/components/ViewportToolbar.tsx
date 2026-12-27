@@ -94,8 +94,6 @@ export interface ViewportToolbarProps {
   project: Project;
   edit: EditControls;
   onEdit: (updater: ProjectUpdater) => void;
-  snapLocked: boolean;
-  onToggleSnapLocked: () => void;
 }
 
 /** UE5-style strip pinned above the viewport for direct canvas display controls. */
@@ -103,8 +101,6 @@ export function ViewportToolbar({
   project,
   edit,
   onEdit,
-  snapLocked,
-  onToggleSnapLocked,
 }: ViewportToolbarProps) {
   function liveTensionStyle(key: TensionStyleKey, value: number) {
     edit.live((cur) => setTensionStyle(cur, key, value));
@@ -171,27 +167,6 @@ export function ViewportToolbar({
               ))}
             </select>
           </span>
-          <button
-            type="button"
-            className="snap-lock-button"
-            aria-pressed={snapLocked}
-            aria-label={tr('锁定吸附')}
-            title={
-              snapLocked
-                ? tr('吸附已锁定：拖动时自动吸附到固定步长与邻近目标，无需按住 Alt')
-                : tr('吸附未锁定：自由拖动；按住 Alt 可临时吸附')
-            }
-            onClick={onToggleSnapLocked}
-          >
-            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="3.5" y="7" width="9" height="6.5" rx="1.3" />
-              {snapLocked ? (
-                <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
-              ) : (
-                <path d="M5.5 7V5.2a2.5 2.5 0 0 1 4.7-1.2" />
-              )}
-            </svg>
-          </button>
         </div>
       </div>
     </div>

@@ -40,7 +40,6 @@ describe('shortcut guide data', () => {
       'Backspace',
       'Esc',
       'F1',
-      'Alt+拖动',
       'Shift+拖动',
       'Shift+Alt+拖动',
       '滚轮',
@@ -63,5 +62,6 @@ describe('shortcut guide data', () => {
     ]) {
       expect(combos.has(expected), expected).toBe(true);
     }
+    expect(combos.has('Alt+拖动')).toBe(false);
   });
 });
