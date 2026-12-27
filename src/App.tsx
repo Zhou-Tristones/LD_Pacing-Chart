@@ -515,6 +515,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
   const [saveState, setSaveState] = useState<SaveState>('saved');
   const [exportOpen, setExportOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [enemyDeleteDialogOpen, setEnemyDeleteDialogOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(() => initialTheme ?? loadTheme());
   const [language, setLanguage] = useState<Language>(() => loadLanguage());
   const [uiScale, setUiScale] = useState<UiScale>(() => loadUiScale());
@@ -1299,7 +1300,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     }
 
     function onKeyDown(event: KeyboardEvent) {
-      if (exportOpen || saveAsOpen) return;
+      if (exportOpen || saveAsOpen || enemyDeleteDialogOpen) return;
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
       if (mod && !event.altKey) {
@@ -1373,6 +1374,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
   }, [
     changeUiScale,
     deleteSelected,
+    enemyDeleteDialogOpen,
     exportOpen,
     guideOpen,
     openProjectAction,
@@ -1836,7 +1838,13 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
               </div>
             </div>
           </div>
-          <EnemyDock project={present} selection={selection} onEdit={applyImmediate} notify={notify} />
+          <EnemyDock
+            project={present}
+            selection={selection}
+            onEdit={applyImmediate}
+            notify={notify}
+            onConfirmDialogOpenChange={setEnemyDeleteDialogOpen}
+          />
         </section>
 
         <div
