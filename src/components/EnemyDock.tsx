@@ -370,6 +370,11 @@ export function EnemyDock({
     onEdit((current) => addEnemyCategory(current, name, id));
     const nextCategories = [...project.enemyCategories, { id, name }];
     setLayout((previous) => addCategoryTab(previous, nextCategories, id, paneId));
+    // A freshly created category starts in inline rename mode so it can be named right away.
+    categoryRenameDoneRef.current = false;
+    setCategoryFormPane(paneId);
+    setCategoryFormId(id);
+    setCategoryName(name);
   }
 
   function openRenameCategory(paneId: string, category: EnemyCategory) {
@@ -539,6 +544,8 @@ export function EnemyDock({
       ...project.beats.flatMap((item) => item.enemies.map((enemy) => enemy.name)),
     ]);
     onEdit((current) => addEnemyPreset(current, name, pane?.active ?? null));
+    // A freshly created preset starts in inline rename mode so it can be named right away.
+    startRenamePreset(name);
   }
 
   function startEditNote(name: string) {
