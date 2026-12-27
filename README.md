@@ -27,8 +27,8 @@ Windows 10 / 11（x64）安装包与免安装便携版见：
 
 | 文件 | 说明 |
 | --- | --- |
-| `Pacing Chart Studio-0.1.0-setup-x64.exe` | 安装版（开始菜单与 `.pchart` 文件关联） |
-| `Pacing Chart Studio-0.1.0-portable-x64.exe` | 免安装便携版，直接运行 |
+| `Pacing.Chart.Studio-0.1.0-setup-x64.exe` | 安装版（开始菜单与 `.pchart` 文件关联） |
+| `Pacing.Chart.Studio-0.1.0-portable-x64.exe` | 免安装便携版，直接运行 |
 
 卸载 / 升级不会影响工作目录中的 `.pchart` 项目文件。
 
