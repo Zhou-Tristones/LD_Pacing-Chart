@@ -282,7 +282,6 @@ const EN: Record<string, string> = {
   '移除': 'Remove',
   '添加敌人': 'Add enemy',
   '未选中 Beat': 'No Beat selected',
-  'BEAT {index} · {kind}（不可添加）': 'BEAT {index} · {kind} (cannot add)',
   '请先选择一个可添加敌人的 Beat。': 'Select a Beat where enemies can be added first.',
   '待定区间不能添加敌人，请先选择一个已确定类型的 Beat；预设库仍可维护。':
     'Enemies cannot be added to an undecided range. Select a determined Beat first; the preset library can still be maintained.',

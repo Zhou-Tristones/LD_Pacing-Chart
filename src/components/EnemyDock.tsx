@@ -812,7 +812,7 @@ export function EnemyDock({
           {beat
             ? tr(
                 pending
-                  ? 'BEAT {index} · {kind}（不可添加）'
+                  ? 'BEAT {index} · {kind}'
                   : 'BEAT {index} · {kind}{locked}',
                 {
                   index: beatIndex + 1,
