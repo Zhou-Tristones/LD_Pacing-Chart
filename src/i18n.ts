@@ -709,6 +709,7 @@ const EN: Record<string, string> = {
   "删除敌人类别 {name}": "Delete enemy category {name}",
   "删除类别（预设移入未分类）": "Delete category (presets move to Uncategorized)",
   "已删除类别「{name}」，其预设已移入未分类": "Deleted category “{name}”; its presets moved to Uncategorized",
+  "已删除类别「{name}」": "Deleted category “{name}”",
   "类别名称…": "Category name…",
   "敌人类别名称": "Category name",
   "新敌人类别名称": "New category name",
