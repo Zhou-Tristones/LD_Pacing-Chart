@@ -732,6 +732,20 @@ const EN: Record<string, string> = {
   "拖动调整宽度，双击重置": "Drag to resize; double-click to reset",
   "调整敌人面板高度": "Resize enemy palette height",
   "拖动调整面板高度，双击重置": "Drag to resize the palette height; double-click to reset",
+  // Enemy preset cards and notes.
+  "未命名类别": "Untitled category",
+  "未命名敌人": "Untitled enemy",
+  "保存名称": "Save name",
+  "重命名预设 {name}": "Rename preset {name}",
+  "编辑 {name} 的备注": "Edit note for {name}",
+  "为 {name} 添加备注": "Add a note for {name}",
+  "从当前 Beat 减少一个 {name}": "Remove one {name} from the current Beat",
+  "减去一个 {name}": "Remove one {name}",
+  "当前 Beat 中的 {name} 数量": "Number of {name} in the current Beat",
+  "为当前 Beat 添加一个 {name}": "Add one {name} to the current Beat",
+  "添加一个 {name}": "Add one {name}",
+  "预设敌人备注": "Preset enemy note",
+  "可选：用途、战斗行为、设计备注…": "Optional: purpose, combat behavior, design notes…",
 };
 
 export function translate(language: Language, key: string, vars?: TranslationVars): string {

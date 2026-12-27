@@ -1,5 +1,10 @@
 import { clamp } from './format';
-import { DEFAULT_ENEMY_PRESETS, ENEMY_NAME_MAX_LENGTH, findEnemyPresetIndex } from './enemies';
+import {
+  DEFAULT_ENEMY_PRESETS,
+  ENEMY_NAME_MAX_LENGTH,
+  ENEMY_NOTE_MAX_LENGTH,
+  findEnemyPresetIndex,
+} from './enemies';
 import { newId } from './ids';
 import {
   COLORS,
@@ -47,6 +52,7 @@ export function cloneProject(project: Project): Project {
     enemyPresets: [...project.enemyPresets],
     enemyCategories: project.enemyCategories.map((c) => ({ ...c })),
     enemyPresetCategories: { ...project.enemyPresetCategories },
+    enemyPresetNotes: { ...project.enemyPresetNotes },
     environments: project.environments.map((e) => ({ ...e })),
     beats: project.beats.map((b) => ({ ...b, enemies: b.enemies.map((e) => ({ ...e })) })),
     tension: { ...project.tension, points: project.tension.points.map((p) => ({ ...p })) },
@@ -773,9 +779,86 @@ export function removeEnemyPreset(project: Project, rawName: string): Project {
   return updateProject(project, (draft) => {
     draft.enemyPresets.splice(idx, 1);
     delete draft.enemyPresetCategories[canonical];
+    delete draft.enemyPresetNotes[canonical];
     for (const beat of draft.beats) {
       beat.enemies = beat.enemies.filter((enemy) => enemy.name.trim().toLowerCase() !== key);
     }
+  });
+}
+
+export type EnemyPresetNameProblem = 'empty' | 'too-long' | 'duplicate' | null;
+
+/** Validate a preset enemy name against the preset library and existing Beat tags. */
+export function enemyPresetNameProblem(
+  project: Project,
+  rawName: string,
+  ignoreName?: string,
+): EnemyPresetNameProblem {
+  const name = rawName.trim();
+  const lower = name.toLowerCase();
+  const ignored = (ignoreName ?? '').trim().toLowerCase();
+  if (!name) return 'empty';
+  if (Array.from(name).length > ENEMY_NAME_MAX_LENGTH) return 'too-long';
+  if (
+    project.enemyPresets.some(
+      (preset) => preset.toLowerCase() !== ignored && preset.toLowerCase() === lower,
+    )
+  ) {
+    return 'duplicate';
+  }
+  if (
+    project.beats.some((beat) =>
+      beat.enemies.some((enemy) => {
+        const enemyLower = enemy.name.trim().toLowerCase();
+        return enemyLower !== ignored && enemyLower === lower;
+      }),
+    )
+  ) {
+    return 'duplicate';
+  }
+  return null;
+}
+
+/** Rename a preset everywhere: library entry, category/note keys and every Beat tag. */
+export function renameEnemyPreset(
+  project: Project,
+  rawName: string,
+  rawNewName: string,
+): Project {
+  const idx = findEnemyPresetIndex(project.enemyPresets, rawName);
+  if (idx < 0) return project;
+  const canonical = project.enemyPresets[idx];
+  const name = rawNewName.trim();
+  if (enemyPresetNameProblem(project, name, canonical)) return project;
+  if (canonical === name) return project;
+  const key = canonical.trim().toLowerCase();
+  return updateProject(project, (draft) => {
+    draft.enemyPresets[idx] = name;
+    const category = draft.enemyPresetCategories[canonical];
+    delete draft.enemyPresetCategories[canonical];
+    if (category) draft.enemyPresetCategories[name] = category;
+    const note = draft.enemyPresetNotes[canonical];
+    delete draft.enemyPresetNotes[canonical];
+    if (note) draft.enemyPresetNotes[name] = note;
+    for (const beat of draft.beats) {
+      for (const enemy of beat.enemies) {
+        if (enemy.name.trim().toLowerCase() === key) enemy.name = name;
+      }
+    }
+  });
+}
+
+/** Set or clear a preset enemy's optional note. Notes live on the preset, not on Beats. */
+export function setEnemyPresetNote(project: Project, rawName: string, rawNote: string): Project {
+  const idx = findEnemyPresetIndex(project.enemyPresets, rawName);
+  if (idx < 0) return project;
+  const canonical = project.enemyPresets[idx];
+  const note = Array.from(rawNote.trim()).slice(0, ENEMY_NOTE_MAX_LENGTH).join('');
+  const current = project.enemyPresetNotes[canonical] ?? '';
+  if (current === note) return project;
+  return updateProject(project, (draft) => {
+    if (note) draft.enemyPresetNotes[canonical] = note;
+    else delete draft.enemyPresetNotes[canonical];
   });
 }
 
@@ -1224,13 +1307,14 @@ export function makeSampleProject(): Project {
     showMetricScale: true,
   };
   return {
-    version: 14,
+    version: 15,
     title: '关卡节奏示例',
     durationMs: 528000,
     snapMs: DEFAULT_SNAP_MS,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],
     enemyCategories: [],
     enemyPresetCategories: {},
+    enemyPresetNotes: {},
     environments,
     beats,
     tension: {
@@ -1251,13 +1335,14 @@ export function makeBlankProject(): Project {
   const p1 = newId('pt');
   const p2 = newId('pt');
   return {
-    version: 14,
+    version: 15,
     title: '未命名关卡',
     durationMs: 120000,
     snapMs: DEFAULT_SNAP_MS,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],
     enemyCategories: [],
     enemyPresetCategories: {},
+    enemyPresetNotes: {},
     environments: [{ id: envId, startMs: 0, endMs: 120000, kind: 'environment', label: 'OUTDOOR', color: COLORS.outdoor }],
     beats: [
       { id: ids[0], startMs: 0, endMs: 30000, kind: 'traversal', label: '', labelLayout: 'auto', enemies: [] },

@@ -8,7 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { ENEMY_NAME_MAX_LENGTH } from '../enemies';
+import { ENEMY_NAME_MAX_LENGTH, ENEMY_NOTE_MAX_LENGTH } from '../enemies';
 import { newId } from '../ids';
 import { tr } from '../i18n';
 import { clamp } from '../format';
@@ -19,9 +19,12 @@ import {
   decrementEnemyTag,
   deleteEnemyCategory,
   enemyCategoryNameProblem,
+  enemyPresetNameProblem,
   moveEnemyPresetToCategory,
   removeEnemyPreset,
+  renameEnemyPreset,
   renameEnemyCategory,
+  setEnemyPresetNote,
 } from '../model';
 import type {
   BeatKind,
@@ -82,6 +85,38 @@ function layoutEquals(a: EnemyDockLayout, b: EnemyDockLayout): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+function nextUntitledName(base: string, taken: Iterable<string>): string {
+  const used = new Set(Array.from(taken, (name) => name.trim().toLowerCase()));
+  if (!used.has(base.toLowerCase())) return base;
+  for (let suffix = 2; ; suffix += 1) {
+    const candidate = `${base} ${suffix}`;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
+function ActionIcon({ name }: { name: 'rename' | 'note' | 'trash' | 'check' | 'close' }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="12"
+      height="12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {name === 'rename' && <path d="M10.6 2.7l2.7 2.7-7.4 7.4-3.3.6.6-3.3 7.4-7.4z" />}
+      {name === 'note' && <path d="M3.5 3.5h9v9h-9zM5.5 6h5M5.5 8h5M5.5 10h3" />}
+      {name === 'trash' && <path d="M3 4.5h10M6.2 4.5V3h3.6v1.5M4.5 4.5l.6 8.2h5.8l.6-8.2M6.7 7v3.4M9.3 7v3.4" />}
+      {name === 'check' && <path d="M3 8.4l3.1 3.1L13 4.5" />}
+      {name === 'close' && <path d="M4 4l8 8M12 4l-8 8" />}
+    </svg>
+  );
+}
+
 function readLayout(categories: readonly EnemyCategory[]): EnemyDockLayout {
   if (typeof window === 'undefined') return defaultDockLayout(categories);
   try {
@@ -132,10 +167,11 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
 
   const [draggingCategory, setDraggingCategory] = useState<string | null>(null);
   const [draggingPreset, setDraggingPreset] = useState<string | null>(null);
-  const [addingPresetFor, setAddingPresetFor] = useState<string | null>(null);
-  const [newPresetName, setNewPresetName] = useState('');
+  const [editingPresetName, setEditingPresetName] = useState<string | null>(null);
+  const [presetNameDraft, setPresetNameDraft] = useState('');
+  const [noteEditingPreset, setNoteEditingPreset] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
   const [categoryFormPane, setCategoryFormPane] = useState<string | null>(null);
-  const [categoryFormMode, setCategoryFormMode] = useState<'add' | 'rename' | null>(null);
   const [categoryFormId, setCategoryFormId] = useState<string | null>(null);
   const [categoryName, setCategoryName] = useState('');
 
@@ -218,29 +254,6 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
     onEdit((current) => decrementEnemyTag(current, beatId, name));
   }
 
-  function submitPreset(e: FormEvent) {
-    e.preventDefault();
-    const pane = layout.panes.find((item) => item.id === addingPresetFor);
-    if (!pane) return;
-    const name = newPresetName.trim();
-    if (!name) {
-      notify(tr('请输入敌人预设名称'), 'error');
-      return;
-    }
-    if (Array.from(name).length > ENEMY_NAME_MAX_LENGTH) {
-      notify(tr('敌人预设名称不能超过 {max} 个字符', { max: ENEMY_NAME_MAX_LENGTH }), 'error');
-      return;
-    }
-    if (project.enemyPresets.some((preset) => preset.toLowerCase() === name.toLowerCase())) {
-      notify(tr('已存在同名敌人预设'), 'error');
-      return;
-    }
-    const categoryId = pane.active;
-    onEdit((current) => addEnemyPreset(current, name, categoryId));
-    setAddingPresetFor(null);
-    setNewPresetName('');
-  }
-
   function categoryProblemMessage(problem: NonNullable<ReturnType<typeof enemyCategoryNameProblem>>) {
     if (problem === 'empty') return tr('请输入敌人类别名称');
     if (problem === 'reserved') return tr('“未分类”是保留的默认类别');
@@ -250,45 +263,96 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
     return tr('已存在同名敌人类别');
   }
 
-  function openAddCategory(paneId: string) {
-    setCategoryFormPane(paneId);
-    setCategoryFormMode('add');
-    setCategoryFormId(null);
-    setCategoryName('');
+  function createUntitledCategory(paneId: string) {
+    const name = nextUntitledName(
+      tr('未命名类别'),
+      project.enemyCategories.map((category) => category.name),
+    );
+    const id = newId('cat');
+    onEdit((current) => addEnemyCategory(current, name, id));
+    const nextCategories = [...project.enemyCategories, { id, name }];
+    setLayout((previous) => addCategoryTab(previous, nextCategories, id, paneId));
   }
 
   function openRenameCategory(paneId: string, category: EnemyCategory) {
     setCategoryFormPane(paneId);
-    setCategoryFormMode('rename');
     setCategoryFormId(category.id);
     setCategoryName(category.name);
   }
 
   function submitCategory(e: FormEvent) {
     e.preventDefault();
-    if (!categoryFormPane || !categoryFormMode) return;
+    if (!categoryFormPane || !categoryFormId) return;
     const name = categoryName.trim();
-    const problem = enemyCategoryNameProblem(
-      project,
-      name,
-      categoryFormMode === 'rename' ? categoryFormId ?? undefined : undefined,
-    );
+    const problem = enemyCategoryNameProblem(project, name, categoryFormId);
     if (problem) {
       notify(categoryProblemMessage(problem), 'error');
       return;
     }
-    if (categoryFormMode === 'add') {
-      const id = newId('cat');
-      onEdit((current) => addEnemyCategory(current, name, id));
-      const nextCategories = [...project.enemyCategories, { id, name }];
-      setLayout((previous) => addCategoryTab(previous, nextCategories, id, categoryFormPane));
-    } else if (categoryFormId) {
-      onEdit((current) => renameEnemyCategory(current, categoryFormId, name));
-    }
+    onEdit((current) => renameEnemyCategory(current, categoryFormId, name));
     setCategoryFormPane(null);
-    setCategoryFormMode(null);
     setCategoryFormId(null);
     setCategoryName('');
+  }
+
+  function presetProblemMessage(problem: NonNullable<ReturnType<typeof enemyPresetNameProblem>>) {
+    if (problem === 'empty') return tr('请输入敌人预设名称');
+    if (problem === 'too-long') {
+      return tr('敌人预设名称不能超过 {max} 个字符', { max: ENEMY_NAME_MAX_LENGTH });
+    }
+    return tr('已存在同名敌人预设');
+  }
+
+  function startRenamePreset(name: string) {
+    setNoteEditingPreset(null);
+    setEditingPresetName(name);
+    setPresetNameDraft(name);
+  }
+
+  function cancelRenamePreset() {
+    setEditingPresetName(null);
+    setPresetNameDraft('');
+  }
+
+  function submitPresetRename(e: FormEvent) {
+    e.preventDefault();
+    if (!editingPresetName) return;
+    const name = presetNameDraft.trim();
+    const problem = enemyPresetNameProblem(project, name, editingPresetName);
+    if (problem) {
+      notify(presetProblemMessage(problem), 'error');
+      return;
+    }
+    onEdit((current) => renameEnemyPreset(current, editingPresetName, name));
+    setEditingPresetName(null);
+    setPresetNameDraft('');
+  }
+
+  function createUntitledPreset(paneId: string) {
+    const pane = layout.panes.find((item) => item.id === paneId);
+    const name = nextUntitledName(tr('未命名敌人'), [
+      ...project.enemyPresets,
+      ...project.beats.flatMap((item) => item.enemies.map((enemy) => enemy.name)),
+    ]);
+    onEdit((current) => addEnemyPreset(current, name, pane?.active ?? null));
+  }
+
+  function startEditNote(name: string) {
+    setEditingPresetName(null);
+    setPresetNameDraft('');
+    setNoteEditingPreset(name);
+    setNoteDraft(project.enemyPresetNotes[name] ?? '');
+  }
+
+  function cancelEditNote() {
+    setNoteEditingPreset(null);
+    setNoteDraft('');
+  }
+
+  function saveNote(name: string) {
+    onEdit((current) => setEnemyPresetNote(current, name, noteDraft));
+    setNoteEditingPreset(null);
+    setNoteDraft('');
   }
 
   function moveCategoryToPane(tabId: string, paneId: string, index?: number) {
@@ -502,7 +566,7 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
           const presets = project.enemyPresets.filter(
             (name) => (project.enemyPresetCategories[name] ?? null) === pane.active,
           );
-          const showCategoryForm = categoryFormPane === pane.id && categoryFormMode;
+          const showCategoryForm = categoryFormPane === pane.id && categoryFormId !== null;
           return (
             <div
               key={pane.id}
@@ -593,7 +657,7 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                       className="category-add-btn"
                       aria-label={tr('添加敌人类别')}
                       title={tr('添加敌人类别')}
-                      onClick={() => openAddCategory(pane.id)}
+                      onClick={() => createUntitledCategory(pane.id)}
                     >
                       +
                     </button>
@@ -634,7 +698,8 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                         event.preventDefault();
                         event.stopPropagation();
                         setCategoryFormPane(null);
-                        setCategoryFormMode(null);
+                        setCategoryFormId(null);
+                        setCategoryName('');
                       }
                     }}
                   >
@@ -646,23 +711,25 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                       onKeyDown={(event) => {
                         if (event.key === 'Escape') {
                           setCategoryFormPane(null);
-                          setCategoryFormMode(null);
+                          setCategoryFormId(null);
+                          setCategoryName('');
                         }
                       }}
                       placeholder={tr('类别名称…')}
-                      aria-label={categoryFormMode === 'rename' ? tr('敌人类别名称') : tr('新敌人类别名称')}
+                      aria-label={tr('敌人类别名称')}
                       maxLength={ENEMY_NAME_MAX_LENGTH}
                       autoFocus
                     />
                     <button type="submit" className="btn btn-small btn-primary">
-                      {categoryFormMode === 'rename' ? tr('保存') : tr('创建类别')}
+                      {tr('保存')}
                     </button>
                     <button
                       type="button"
                       className="btn btn-small"
                       onClick={() => {
                         setCategoryFormPane(null);
-                        setCategoryFormMode(null);
+                        setCategoryFormId(null);
+                        setCategoryName('');
                       }}
                     >
                       {tr('取消')}
@@ -686,119 +753,212 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                     setDraggingPreset(null);
                   }}
                 >
-                  <div className="preset-row">
+                  <div className="preset-strip">
                     {presets.length === 0 ? (
                       <span className="preset-empty">
                         {tr('该类别暂无预设；点击小加号添加。')}
                       </span>
                     ) : (
-                      presets.map((name) => (
-                        <span
-                          key={name}
-                          className="enemy-preset"
-                          data-preset-name={name}
-                          draggable
-                          onDragStart={(event) => startPresetDrag(event, name)}
-                          onDragEnd={() => setDraggingPreset(null)}
-                        >
-                          <button
-                            type="button"
-                            className="btn btn-small btn-preset"
-                            onClick={() => addPresetEnemy(name)}
-                            onContextMenu={(event) => {
-                              event.preventDefault();
-                              decrementPresetEnemy(name);
-                            }}
-                            aria-disabled={!targetBeat}
-                            title={tr('左键添加一个 {name}，右键减少一个', { name })}
-                          >
-                            {name}
-                          </button>
-                          <button
-                            type="button"
-                            className="enemy-preset-delete"
-                            onClick={() => onEdit((current) => removeEnemyPreset(current, name))}
-                            aria-label={tr('删除预设 {name}', { name })}
-                            title={tr('从预设库和所有 Beat 删除 {name}', { name })}
-                          >
-                            <svg
-                              className="enemy-preset-delete-icon"
-                              viewBox="0 0 12 12"
-                              width="8"
-                              height="8"
-                              aria-hidden="true"
-                              focusable="false"
+                      <div className="preset-grid">
+                        {presets.map((name) => {
+                          const presetTag = targetBeat?.enemies.find(
+                            (enemy) => enemy.name.trim().toLowerCase() === name.trim().toLowerCase(),
+                          );
+                          const count = presetTag ? presetTag.count ?? 1 : 0;
+                          const hasNote = Boolean(project.enemyPresetNotes[name]);
+                          const editingName = editingPresetName === name;
+                          const editingNote = noteEditingPreset === name;
+                          const note = project.enemyPresetNotes[name] ?? '';
+                          return (
+                            <div
+                              key={name}
+                              className={`preset-card${editingName || editingNote ? ' is-editing' : ''}`}
+                              data-preset-name={name}
+                              draggable={!editingName && !editingNote}
+                              onDragStart={(event) => startPresetDrag(event, name)}
+                              onDragEnd={() => setDraggingPreset(null)}
                             >
-                              <path
-                                d="M2.5 2.5 9.5 9.5M9.5 2.5 2.5 9.5"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                                strokeLinecap="round"
-                              />
-                            </svg>
-                          </button>
-                        </span>
-                      ))
+                              <div className="preset-card-head">
+                                <span className="preset-drag-grip" aria-hidden="true">⠿</span>
+                                {editingName ? (
+                                  <form
+                                    className="preset-rename-form"
+                                    onSubmit={submitPresetRename}
+                                    onKeyDown={(event) => {
+                                      if (event.key === 'Escape') {
+                                        event.preventDefault();
+                                        event.stopPropagation();
+                                        cancelRenamePreset();
+                                      }
+                                    }}
+                                  >
+                                    <input
+                                      type="text"
+                                      className="preset-name-input"
+                                      value={presetNameDraft}
+                                      onChange={(event) => setPresetNameDraft(event.target.value)}
+                                      aria-label={tr('敌人预设名称')}
+                                      maxLength={ENEMY_NAME_MAX_LENGTH}
+                                      autoComplete="off"
+                                      autoFocus
+                                      onMouseDown={(event) => event.stopPropagation()}
+                                    />
+                                    <button
+                                      type="submit"
+                                      className="preset-icon-btn is-confirm"
+                                      aria-label={tr('保存名称')}
+                                      title={tr('保存')}
+                                    >
+                                      <ActionIcon name="check" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="preset-icon-btn"
+                                      aria-label={tr('取消')}
+                                      title={tr('取消')}
+                                      onClick={cancelRenamePreset}
+                                    >
+                                      <ActionIcon name="close" />
+                                    </button>
+                                  </form>
+                                ) : (
+                                  <>
+                                    <span className="preset-name" title={name}>{name}</span>
+                                    <div className="preset-card-actions">
+                                      <button
+                                        type="button"
+                                        className="preset-icon-btn"
+                                        aria-label={tr('重命名预设 {name}', { name })}
+                                        title={tr('重命名预设 {name}', { name })}
+                                        onClick={() => startRenamePreset(name)}
+                                      >
+                                        <ActionIcon name="rename" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className={`preset-icon-btn preset-note-btn${hasNote ? ' has-note' : ''}`}
+                                        aria-label={hasNote ? tr('编辑 {name} 的备注', { name }) : tr('为 {name} 添加备注', { name })}
+                                        title={hasNote ? tr('编辑 {name} 的备注', { name }) : tr('为 {name} 添加备注', { name })}
+                                        onClick={() => startEditNote(name)}
+                                      >
+                                        <ActionIcon name="note" />
+                                        {hasNote && <span className="preset-note-dot" aria-hidden="true" />}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="preset-icon-btn is-danger"
+                                        aria-label={tr('删除预设 {name}', { name })}
+                                        title={tr('从预设库和所有 Beat 删除 {name}', { name })}
+                                        onClick={() => {
+                                          if (editingPresetName === name) cancelRenamePreset();
+                                          if (noteEditingPreset === name) cancelEditNote();
+                                          onEdit((current) => removeEnemyPreset(current, name));
+                                        }}
+                                      >
+                                        <ActionIcon name="trash" />
+                                      </button>
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+                              <div className="preset-card-controls">
+                                <button
+                                  type="button"
+                                  className="preset-step-btn"
+                                  disabled={!targetBeat || locked || count <= 0}
+                                  aria-label={tr('从当前 Beat 减少一个 {name}', { name })}
+                                  title={tr('减去一个 {name}', { name })}
+                                  onClick={() => decrementPresetEnemy(name)}
+                                >
+                                  −
+                                </button>
+                                <span
+                                  className={`preset-count${count === 0 ? ' is-zero' : ''}`}
+                                  aria-label={tr('当前 Beat 中的 {name} 数量', { name })}
+                                >
+                                  {count}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="preset-step-btn"
+                                  disabled={!targetBeat || locked}
+                                  aria-label={tr('为当前 Beat 添加一个 {name}', { name })}
+                                  title={tr('添加一个 {name}', { name })}
+                                  onClick={() => addPresetEnemy(name)}
+                                >
+                                  +
+                                </button>
+                              </div>
+                              {hasNote && !editingNote && (
+                                <button
+                                  type="button"
+                                  className="preset-note-preview"
+                                  title={note}
+                                  onClick={() => startEditNote(name)}
+                                >
+                                  {note}
+                                </button>
+                              )}
+                              {editingNote && (
+                                <form
+                                  className="preset-note-form"
+                                  onSubmit={(event) => {
+                                    event.preventDefault();
+                                    saveNote(name);
+                                  }}
+                                  onKeyDown={(event) => {
+                                    if (event.key === 'Escape') {
+                                      event.preventDefault();
+                                      event.stopPropagation();
+                                      cancelEditNote();
+                                    }
+                                  }}
+                                >
+                                  <textarea
+                                    className="preset-note-input"
+                                    value={noteDraft}
+                                    onChange={(event) => setNoteDraft(event.target.value)}
+                                    maxLength={ENEMY_NOTE_MAX_LENGTH}
+                                    rows={2}
+                                    autoFocus
+                                    aria-label={tr('预设敌人备注')}
+                                    placeholder={tr('可选：用途、战斗行为、设计备注…')}
+                                    onMouseDown={(event) => event.stopPropagation()}
+                                    onKeyDown={(event) => {
+                                      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                                        event.preventDefault();
+                                        saveNote(name);
+                                      }
+                                    }}
+                                  />
+                                  <div className="preset-note-actions">
+                                    <span className="preset-note-limit">
+                                      {Array.from(noteDraft).length}/{ENEMY_NOTE_MAX_LENGTH}
+                                    </span>
+                                    <button type="submit" className="btn btn-small btn-primary">
+                                      {tr('保存')}
+                                    </button>
+                                    <button type="button" className="btn btn-small" onClick={cancelEditNote}>
+                                      {tr('取消')}
+                                    </button>
+                                  </div>
+                                </form>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     )}
                     <button
                       type="button"
-                      className="enemy-add-preset-btn"
+                      className="enemy-add-preset-btn preset-strip-add"
                       aria-label={tr('添加敌人预设')}
                       title={tr('添加敌人预设到当前类别')}
-                      onClick={() => {
-                        setAddingPresetFor(pane.id);
-                        setNewPresetName('');
-                      }}
+                      onClick={() => createUntitledPreset(pane.id)}
                     >
                       +
                     </button>
                   </div>
-                  {addingPresetFor === pane.id && (
-                      <form
-                        className="preset-add-form"
-                        onSubmit={submitPreset}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Escape') {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            setAddingPresetFor(null);
-                            setNewPresetName('');
-                          }
-                        }}
-                      >
-                      <input
-                        type="text"
-                        className="field-input"
-                        value={newPresetName}
-                        onChange={(event) => setNewPresetName(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Escape') {
-                            setAddingPresetFor(null);
-                            setNewPresetName('');
-                          }
-                        }}
-                        placeholder={tr('敌人名称…')}
-                        aria-label={tr('敌人预设名称')}
-                        maxLength={ENEMY_NAME_MAX_LENGTH}
-                        autoComplete="off"
-                        autoFocus
-                      />
-                      <button type="submit" className="btn btn-small btn-primary">
-                        {tr('添加预设')}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-small"
-                        onClick={() => {
-                          setAddingPresetFor(null);
-                          setNewPresetName('');
-                        }}
-                      >
-                        {tr('取消')}
-                      </button>
-                    </form>
-                  )}
                 </div>
 
                 {draggingCategory && layout.panes.length < MAX_DOCK_PANES && (

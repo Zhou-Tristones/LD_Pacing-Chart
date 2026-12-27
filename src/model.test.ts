@@ -11,6 +11,7 @@ import {
   decrementEnemyTag,
   deleteEnemyCategory,
   enemyCategoryNameProblem,
+  enemyPresetNameProblem,
   extendDurationWithPendingBeat,
   mergeBeatLeft,
   mergeBeatRight,
@@ -27,8 +28,10 @@ import {
   removeEnemyTag,
   removeTensionPoint,
   renameEnemyCategory,
+  renameEnemyPreset,
   setBeatLocked,
   setDuration,
+  setEnemyPresetNote,
   setPointOwner,
   setSnapMs,
   setTensionEvent,
@@ -57,7 +60,7 @@ function must<T>(value: T | null | undefined): T {
 describe('project factories', () => {
   it('builds the 13-beat reference sample', () => {
     const p = makeSampleProject();
-    expect(p.version).toBe(14);
+    expect(p.version).toBe(15);
     expect(p.durationMs).toBe(528000);
     expect(p.beats).toHaveLength(13);
     expect(p.environments).toHaveLength(4);
@@ -80,7 +83,7 @@ describe('project factories', () => {
 
   it('builds the blank template', () => {
     const p = makeBlankProject();
-    expect(p.version).toBe(14);
+    expect(p.version).toBe(15);
     expect(p.durationMs).toBe(120000);
     expect(p.beats.map((b) => [b.startMs, b.endMs])).toEqual([
       [0, 30000],
@@ -876,6 +879,46 @@ describe('enemy preset library', () => {
     expect(removed.enemyPresets).not.toContain('DRAGON');
     expect(removed.beats).toEqual(recategorized.beats);
   });
+
+  it('renames a preset everywhere and migrates its category and note keys', () => {
+    const base = addEnemyCategory(makeSampleProject(), 'Boss', 'cat-boss');
+    const added = addEnemyPreset(base, 'DRAGON', 'cat-boss');
+    const withNote = setEnemyPresetNote(added, 'dragon', '  前后排喷火，优先击杀  ');
+    expect(withNote.enemyPresetNotes).toEqual({ DRAGON: '前后排喷火，优先击杀' });
+    const renamed = renameEnemyPreset(withNote, 'dragon', '  Wyvern  ');
+    expect(renamed.enemyPresets).toContain('Wyvern');
+    expect(renamed.enemyPresets).not.toContain('DRAGON');
+    expect(renamed.enemyPresetCategories).toEqual({ Wyvern: 'cat-boss' });
+    expect(renamed.enemyPresetNotes).toEqual({ Wyvern: '前后排喷火，优先击杀' });
+    expect(renameEnemyPreset(renamed, 'wyvern', 'boss')).toBe(renamed);
+    expect(renameEnemyPreset(renamed, 'missing', 'Anything')).toBe(renamed);
+    expect(enemyPresetNameProblem(renamed, '  range ')).toBe('duplicate');
+    expect(enemyPresetNameProblem(renamed, 'x'.repeat(25))).toBe('too-long');
+    expect(enemyPresetNameProblem(renamed, '   ')).toBe('empty');
+    expect(enemyPresetNameProblem(renamed, 'Wyvern', 'Wyvern')).toBeNull();
+
+    const tagged = updateProject(renamed, (draft) => {
+      draft.beats[1].enemies.push({ id: 'tag-w', name: 'wyvern', count: 2 });
+    });
+    const renamedTags = renameEnemyPreset(tagged, 'Wyvern', 'WYVERN');
+    expect(renamedTags.beats[1].enemies.filter((e) => e.name === 'WYVERN')).toHaveLength(1);
+    expect(renamedTags.beats[1].enemies.find((e) => e.name === 'WYVERN')?.count).toBe(2);
+    const removed = removeEnemyPreset(renamed, 'wyvern');
+    expect(removed.enemyPresetNotes).toEqual({});
+    expect(removed.enemyPresetCategories).toEqual({});
+  });
+
+  it('sets, clears and limits preset notes without touching Beat tags', () => {
+    const p = makeSampleProject();
+    const withNote = setEnemyPresetNote(p, 'melee', '  第一波前排  ');
+    expect(withNote.enemyPresetNotes).toEqual({ MELEE: '第一波前排' });
+    expect(withNote.beats).toEqual(p.beats);
+    expect(setEnemyPresetNote(withNote, 'MELEE', '第一波前排')).toBe(withNote);
+    expect(setEnemyPresetNote(withNote, 'melee', '   ').enemyPresetNotes).toEqual({});
+    expect(setEnemyPresetNote(p, 'MISSING', 'x')).toBe(p);
+    const long = setEnemyPresetNote(p, 'MELEE', 'a'.repeat(520));
+    expect(long.enemyPresetNotes.MELEE).toHaveLength(500);
+  });
 });
 
 describe('tension control points', () => {
@@ -1488,7 +1531,7 @@ describe('snapping', () => {
   it('changes the grid when the project snap step changes', () => {
     const p = setSnapMs(makeSampleProject(), 5000);
     expect(p.snapMs).toBe(5000);
-    expect(p.version).toBe(14);
+    expect(p.version).toBe(15);
     expect(snapTimeMs(7300, p)).toBe(5000);
     expect(snapTimeMs(7800, p)).toBe(10000);
     expect(setSnapMs(p, 5000)).toBe(p);
