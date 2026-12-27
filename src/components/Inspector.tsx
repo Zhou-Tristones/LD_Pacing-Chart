@@ -21,11 +21,9 @@ import {
   minBeatDuration,
   moveBeatBoundary,
   moveEnvBoundary,
-  moveEnemyTag,
   moveTensionPoint,
   deleteBeat,
   deleteEnv,
-  removeEnemyTag,
   removeTensionPoint,
   setBeatLocked,
   setPointOwner,
@@ -36,7 +34,6 @@ import {
   splitBeat,
   splitEnv,
   updateBeat,
-  updateEnemyTag,
   updateEnv,
   updateProject,
   type DurationMode,
@@ -800,35 +797,6 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
     );
   }
 
-  function commitEnemyName(tagId: string, raw: string): boolean {
-    const name = raw.trim();
-    if (!name) {
-      notify(tr("敌人标签名称不能为空"), 'error');
-      return false;
-    }
-    if (beat.enemies.some((tag) => tag.id !== tagId && tag.name.toLowerCase() === name.toLowerCase())) {
-      notify(tr("同一区间内已存在同名敌人标签"), 'error');
-      return false;
-    }
-    edit.live((cur) => updateEnemyTag(cur, beat.id, tagId, { name }));
-    return true;
-  }
-
-  function commitEnemyCount(tagId: string, raw: string): boolean {
-    const trimmed = raw.trim();
-    if (trimmed === '') {
-      edit.live((cur) => updateEnemyTag(cur, beat.id, tagId, { count: undefined }));
-      return true;
-    }
-    const value = Number(trimmed);
-    if (!Number.isFinite(value) || !Number.isInteger(value) || value < 1) {
-      notify(tr("数量必须是大于 0 的整数"), 'error');
-      return false;
-    }
-    edit.live((cur) => updateEnemyTag(cur, beat.id, tagId, { count: value >= 2 ? value : undefined }));
-    return true;
-  }
-
   function handleSplit() {
     const at = Math.round((beat.startMs + beat.endMs) / 2);
     const result = splitBeat(project, beat.id, at);
@@ -1044,79 +1012,6 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
           {beat.kind === 'combat' && beat.color === undefined ? (
             <p className="field-hint">{tr("切换类型会恢复该类型的默认颜色。")}</p>
           ) : null}
-        </>
-      )}
-
-      {beat.kind === 'undecided' ? null : (
-        <>
-          <div className="field">
-            <span className="field-label">{tr("敌人标签")}</span>
-            {beat.enemies.length === 0 ? (
-              <p className="empty-text">{tr("还没有敌人标签。可在画布下方的「添加敌人」面板中选择预设或输入自定义名称。")}</p>
-            ) : (
-              <ul className="enemy-list">
-                {beat.enemies.map((tag, tagIndex) => (
-                  <li key={tag.id} className="enemy-row">
-                    <DraftInput
-                      value={tag.name}
-                      onCommit={(raw) => commitEnemyName(tag.id, raw)}
-                      onBegin={() => edit.begin()}
-                      onEnd={() => edit.end()}
-                      ariaLabel={tr("敌人标签名称 {name}", { name: tag.name })}
-                      className="enemy-name-input"
-                      maxLength={24}
-                      selectOnFocus
-                    />
-                    <span className="count-prefix" aria-hidden="true">
-                      ×
-                    </span>
-                    <DraftInput
-                      value={tag.count !== undefined ? String(tag.count) : ''}
-                      onCommit={(raw) => commitEnemyCount(tag.id, raw)}
-                      onBegin={() => edit.begin()}
-                      onEnd={() => edit.end()}
-                      ariaLabel={tr("{name} 的数量，留空表示 1", { name: tag.name })}
-                      className="enemy-count-input"
-                      placeholder="1"
-                      inputMode="numeric"
-                      maxLength={4}
-                      selectOnFocus
-                    />
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      disabled={tagIndex === 0}
-                      onClick={() => onEdit((cur) => moveEnemyTag(cur, beat.id, tag.id, -1))}
-                      aria-label={tr("上移 {name}", { name: tag.name })}
-                      title={tr("上移")}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      disabled={tagIndex === beat.enemies.length - 1}
-                      onClick={() => onEdit((cur) => moveEnemyTag(cur, beat.id, tag.id, 1))}
-                      aria-label={tr("下移 {name}", { name: tag.name })}
-                      title={tr("下移")}
-                    >
-                      ↓
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn danger"
-                      onClick={() => onEdit((cur) => removeEnemyTag(cur, beat.id, tag.id))}
-                      aria-label={tr("移除 {name}", { name: tag.name })}
-                      title={tr("移除")}
-                    >
-                      ×
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
         </>
       )}
 

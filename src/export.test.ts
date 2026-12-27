@@ -24,7 +24,7 @@ import {
   tensionToY,
   timeToX,
 } from './layout';
-import { makeSampleProject } from './model';
+import { makeSampleProject, moveEnemyTagTo } from './model';
 
 describe('standalone SVG export', () => {
   it('writes a self-contained SVG with the chart layers and embedded fonts', () => {
@@ -231,6 +231,23 @@ describe('standalone SVG export', () => {
     expect(connector).toContain(`y2="${layout.enemyCardTop - 2}"`);
     expect(linkX).toBeGreaterThanOrEqual(beat2.x);
     expect(linkX).toBeLessThanOrEqual(beat2.x + beat2.width);
+    // Editor-only drag affordances must never leak into exported artwork.
+    expect(markup).not.toContain('enemy-row-handle');
+    expect(markup).not.toContain('data-draggable');
+  });
+
+  it('exports enemy rows in the Beat enemy order after a reorder', () => {
+    const project = makeSampleProject();
+    const beat2 = project.beats[1];
+    expect(beat2.enemies.length).toBeGreaterThan(1);
+    const reordered = moveEnemyTagTo(project, beat2.id, beat2.enemies[0].id, beat2.enemies.length - 1);
+    expect(reordered).not.toBe(project);
+    const markup = buildSvgMarkup(reordered);
+    const exportedIds = [...markup.matchAll(/<text[^>]*data-enemy-name="([^"]+)"/g)].map((m) => m[1]);
+    const expectedIds = reordered.beats.flatMap((beat) => beat.enemies.map((enemy) => enemy.id));
+    expect(exportedIds).toEqual(expectedIds);
+    expect(markup).not.toContain('enemy-row-handle');
+    expect(markup).not.toContain('data-draggable');
   });
 
   it('projects every environment boundary down to the top edge of the beat plot', () => {

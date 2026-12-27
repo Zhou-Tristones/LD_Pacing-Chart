@@ -21,6 +21,7 @@ import {
   moveEnvBoundary,
   moveEnemyPresetToCategory,
   moveEnemyTag,
+  moveEnemyTagTo,
   moveLockedBeat,
   moveTensionPoint,
   normalizePointTimes,
@@ -768,6 +769,37 @@ describe('enemy tags', () => {
     expect('count' in cleared.beats[1].enemies[0]).toBe(false);
     const removed = removeEnemyTag(cleared, beatId, a.id);
     expect(removed.beats[1].enemies.map((e) => e.name)).toEqual(['B', 'C']);
+  });
+
+  it('reorders tags to an absolute index, clamps out-of-range targets and skips locked Beats', () => {
+    const seed = makeBlankProject();
+    const beatId = seed.beats[1].id;
+    let p = addEnemyTag(seed, beatId, 'A');
+    p = addEnemyTag(p, beatId, 'B', 2);
+    p = addEnemyTag(p, beatId, 'C');
+    const [a, b, c] = p.beats[1].enemies;
+    const names = (proj: typeof p) => proj.beats[1].enemies.map((e) => e.name);
+
+    const lastToFirst = moveEnemyTagTo(p, beatId, c.id, 0);
+    expect(names(lastToFirst)).toEqual(['C', 'A', 'B']);
+    expect(lastToFirst.beats[1].enemies.map((e) => e.id)).toEqual([c.id, a.id, b.id]);
+    expect(names(p)).toEqual(['A', 'B', 'C']);
+
+    const firstToLast = moveEnemyTagTo(p, beatId, a.id, 2);
+    expect(names(firstToLast)).toEqual(['B', 'C', 'A']);
+    expect(names(moveEnemyTagTo(firstToLast, beatId, a.id, 1))).toEqual(['B', 'A', 'C']);
+
+    expect(names(moveEnemyTagTo(p, beatId, c.id, -5))).toEqual(['C', 'A', 'B']);
+    expect(names(moveEnemyTagTo(p, beatId, a.id, 99))).toEqual(['B', 'C', 'A']);
+    expect(moveEnemyTagTo(p, beatId, c.id, 99)).toBe(p);
+
+    // No-op moves, unknown targets and locked Beats keep the same project reference.
+    expect(moveEnemyTagTo(p, beatId, a.id, 0)).toBe(p);
+    expect(moveEnemyTagTo(p, beatId, 'missing', 1)).toBe(p);
+    expect(moveEnemyTagTo(p, 'missing', a.id, 1)).toBe(p);
+    const locked = setBeatLocked(p, beatId, true);
+    expect(moveEnemyTagTo(locked, beatId, c.id, 0)).toBe(locked);
+    expect(names(locked)).toEqual(['A', 'B', 'C']);
   });
 
   it('adds one enemy or increments the matching count without duplicating', () => {

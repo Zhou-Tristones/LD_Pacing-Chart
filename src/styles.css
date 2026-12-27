@@ -698,6 +698,31 @@ textarea:focus-visible {
   cursor: grabbing;
 }
 
+/* Enemy card rows below the Beats: transparent drag handles over the rendered card */
+.enemy-row-handle {
+  fill: transparent;
+  pointer-events: all;
+  cursor: default;
+}
+
+.enemy-row-handle.is-draggable {
+  cursor: grab;
+}
+
+.chart-svg:not(.is-dragging) .enemy-row-handle.is-draggable:hover {
+  fill: rgba(255, 122, 30, 0.12);
+}
+
+.chart-svg .enemy-row-handle.is-active {
+  fill: rgba(255, 122, 30, 0.22);
+  stroke: #ff7a1e;
+  stroke-width: 1.5;
+}
+
+.chart-svg.is-dragging .enemy-row-handle.is-draggable {
+  cursor: grabbing;
+}
+
 /* --------------------------------------------------------------- inspector */
 
 .inspector {
@@ -1417,45 +1442,6 @@ kbd {
 }
 
 /* ------------------------------------------------------------------ enemies */
-
-.enemy-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 0;
-  margin: 0 0 10px;
-  list-style: none;
-}
-
-.enemy-row {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-}
-
-.enemy-name-input {
-  flex: 1 1 80px;
-  min-width: 0;
-}
-
-.count-prefix {
-  flex-shrink: 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.enemy-count-input {
-  flex: 0 0 42px;
-  width: 42px;
-  padding-right: 4px;
-  padding-left: 4px;
-  text-align: center;
-}
-
-.enemy-row .icon-btn {
-  width: 24px;
-  height: 26px;
-}
 
 .preset-row {
   display: flex;

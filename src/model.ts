@@ -951,6 +951,26 @@ export function moveEnemyTag(project: Project, beatId: string, tagId: string, di
 }
 
 /**
+ * Move an enemy tag to an absolute position within its Beat's list.
+ * Locked Beats, unknown tags and no-op moves return the input project unchanged so
+ * callers (e.g. drag previews) can skip history bookkeeping; out-of-range indexes clamp.
+ */
+export function moveEnemyTagTo(project: Project, beatId: string, tagId: string, targetIndex: number): Project {
+  const beat = project.beats.find((b) => b.id === beatId);
+  if (!beat || beat.locked) return project;
+  const from = beat.enemies.findIndex((e) => e.id === tagId);
+  if (from < 0) return project;
+  const to = clamp(Math.round(targetIndex), 0, beat.enemies.length - 1);
+  if (to === from) return project;
+  return updateBeat(project, beatId, (b) => {
+    const idx = b.enemies.findIndex((e) => e.id === tagId);
+    if (idx < 0) return;
+    const [moved] = b.enemies.splice(idx, 1);
+    b.enemies.splice(to, 0, moved);
+  });
+}
+
+/**
  * Clamp tension control points into the timeline and enforce a minimum gap.
  * Points stay sorted by time; values are untouched.
  */
