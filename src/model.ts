@@ -883,6 +883,38 @@ export function moveEnemyPresetToCategory(
   });
 }
 
+export type EnemyPresetPlacement = 'before' | 'after';
+
+/**
+ * Move a preset relative to another preset in the shared library order.
+ * When the target lives in another category, the moved preset joins that category too.
+ * Beat tags, notes and category ids stay unchanged.
+ */
+export function reorderEnemyPreset(
+  project: Project,
+  rawName: string,
+  rawTargetName: string,
+  placement: EnemyPresetPlacement,
+): Project {
+  const sourceIdx = findEnemyPresetIndex(project.enemyPresets, rawName);
+  const targetIdx = findEnemyPresetIndex(project.enemyPresets, rawTargetName);
+  if (sourceIdx < 0 || targetIdx < 0 || sourceIdx === targetIdx) return project;
+  const source = project.enemyPresets[sourceIdx];
+  const target = project.enemyPresets[targetIdx];
+  const sourceCategory = project.enemyPresetCategories[source] ?? null;
+  const targetCategory = project.enemyPresetCategories[target] ?? null;
+  const nextOrder = project.enemyPresets.filter((name) => name !== source);
+  const nextTargetIdx = nextOrder.indexOf(target);
+  nextOrder.splice(nextTargetIdx + (placement === 'after' ? 1 : 0), 0, source);
+  const sameOrder = nextOrder.every((name, index) => name === project.enemyPresets[index]);
+  if (sameOrder && sourceCategory === targetCategory) return project;
+  return updateProject(project, (draft) => {
+    draft.enemyPresets = nextOrder;
+    if (targetCategory) draft.enemyPresetCategories[source] = targetCategory;
+    else delete draft.enemyPresetCategories[source];
+  });
+}
+
 export function updateEnemyTag(
   project: Project,
   beatId: string,

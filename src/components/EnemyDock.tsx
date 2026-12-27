@@ -22,9 +22,11 @@ import {
   enemyPresetNameProblem,
   moveEnemyPresetToCategory,
   removeEnemyPreset,
+  reorderEnemyPreset,
   renameEnemyPreset,
   renameEnemyCategory,
   setEnemyPresetNote,
+  type EnemyPresetPlacement,
 } from '../model';
 import type {
   BeatKind,
@@ -166,6 +168,11 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
 
   const [draggingCategory, setDraggingCategory] = useState<string | null>(null);
   const [draggingPreset, setDraggingPreset] = useState<string | null>(null);
+  const draggingPresetRef = useRef<string | null>(null);
+  const [presetDropTarget, setPresetDropTarget] = useState<{
+    name: string;
+    placement: EnemyPresetPlacement;
+  } | null>(null);
   const [editingPresetName, setEditingPresetName] = useState<string | null>(null);
   const [presetNameDraft, setPresetNameDraft] = useState('');
   const [noteEditingPreset, setNoteEditingPreset] = useState<string | null>(null);
@@ -516,7 +523,15 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
   function startPresetDrag(event: ReactDragEvent, name: string) {
     event.dataTransfer.setData(PRESET_MIME, name);
     event.dataTransfer.effectAllowed = 'copyMove';
+    draggingPresetRef.current = name;
     setDraggingPreset(name);
+    setPresetDropTarget(null);
+  }
+
+  function endPresetDrag() {
+    draggingPresetRef.current = null;
+    setDraggingPreset(null);
+    setPresetDropTarget(null);
   }
 
   function allowCategoryDrop(event: ReactDragEvent) {
@@ -538,7 +553,7 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
   }
 
   function readDraggedPreset(event: ReactDragEvent): string {
-    return event.dataTransfer.getData(PRESET_MIME) || draggingPreset || '';
+    return event.dataTransfer.getData(PRESET_MIME) || draggingPresetRef.current || draggingPreset || '';
   }
 
   function dropPresetOnCategory(event: ReactDragEvent, category: CategoryTab) {
@@ -547,7 +562,38 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
     const name = readDraggedPreset(event);
     if (!name) return;
     onEdit((current) => moveEnemyPresetToCategory(current, name, category));
-    setDraggingPreset(null);
+    endPresetDrag();
+  }
+
+  function presetPlacementAt(event: ReactDragEvent<HTMLDivElement>): EnemyPresetPlacement {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return event.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+  }
+
+  function overPresetCard(event: ReactDragEvent<HTMLDivElement>, targetName: string) {
+    if (!event.dataTransfer.types.includes(PRESET_MIME)) return;
+    const sourceName = draggingPreset ?? draggingPresetRef.current;
+    if (!sourceName || sourceName.toLowerCase() === targetName.toLowerCase()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'move';
+    const placement = presetPlacementAt(event);
+    setPresetDropTarget((previous) =>
+      previous?.name === targetName && previous.placement === placement
+        ? previous
+        : { name: targetName, placement },
+    );
+  }
+
+  function dropOnPresetCard(event: ReactDragEvent<HTMLDivElement>, targetName: string) {
+    if (!event.dataTransfer.types.includes(PRESET_MIME) && !draggingPreset) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const name = readDraggedPreset(event);
+    const placement = presetDropTarget?.name === targetName ? presetDropTarget.placement : presetPlacementAt(event);
+    endPresetDrag();
+    if (!name || name.toLowerCase() === targetName.toLowerCase()) return;
+    onEdit((current) => reorderEnemyPreset(current, name, targetName, placement));
   }
 
   function beginPaneResize(event: ReactPointerEvent<HTMLDivElement>, index: number) {
@@ -859,7 +905,10 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                   role="tabpanel"
                   aria-label={pane.active === null ? tr('未分类') : activeCat?.name ?? pane.active}
                   data-active-category={pane.active === null ? '__uncategorized' : pane.active}
-                  onDragOver={allowPresetDrop}
+                  onDragOver={(event) => {
+                    setPresetDropTarget(null);
+                    allowPresetDrop(event);
+                  }}
                   onDrop={(event) => {
                     if (!event.dataTransfer.types.includes(PRESET_MIME) && !draggingPreset) return;
                     event.preventDefault();
@@ -867,7 +916,7 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                     if (!name) return;
                     const category = pane.active === null || categoryById.has(pane.active) ? pane.active : null;
                     onEdit((current) => moveEnemyPresetToCategory(current, name, category));
-                    setDraggingPreset(null);
+                    endPresetDrag();
                   }}
                 >
                   <div className="preset-strip">
@@ -889,14 +938,33 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                           return (
                             <div
                               key={name}
-                              className={`preset-card${editingNote ? ' is-editing' : ''}${editingName ? ' is-name-editing' : ''}`}
+                              className={`preset-card${editingNote ? ' is-editing' : ''}${editingName ? ' is-name-editing' : ''}${draggingPreset === name ? ' is-dragging' : ''}${presetDropTarget?.name === name ? ` is-drop-${presetDropTarget.placement}` : ''}`}
                               data-preset-name={name}
-                              draggable={!editingName && !editingNote}
-                              onDragStart={(event) => startPresetDrag(event, name)}
-                              onDragEnd={() => setDraggingPreset(null)}
+                              data-drop-placement={presetDropTarget?.name === name ? presetDropTarget.placement : undefined}
+                              onDragOver={(event) => overPresetCard(event, name)}
+                              onDrop={(event) => dropOnPresetCard(event, name)}
                             >
+                              {presetDropTarget?.name === name && (
+                                <span
+                                  className={`preset-drop-indicator is-${presetDropTarget.placement}`}
+                                  aria-hidden="true"
+                                />
+                              )}
                               <div className="preset-card-head">
-                                <span className="preset-drag-grip" aria-hidden="true">⠿</span>
+                                <button
+                                  type="button"
+                                  className="preset-drag-grip"
+                                  draggable={!editingName && !editingNote}
+                                  aria-label={tr('拖动调整 {name} 的顺序', { name })}
+                                  title={tr('拖动调整 {name} 的顺序', { name })}
+                                  onDragStart={(event) => {
+                                    event.stopPropagation();
+                                    startPresetDrag(event, name);
+                                  }}
+                                  onDragEnd={endPresetDrag}
+                                >
+                                  ⠿
+                                </button>
                                 {editingName ? (
                                   <input
                                     ref={presetNameInputRef}
