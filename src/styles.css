@@ -5366,6 +5366,10 @@ html {
   background: var(--faint);
 }
 
+.enemy-dock.is-inactive::before {
+  background: var(--faint);
+}
+
 .enemy-dock-head {
   display: flex;
   grid-row: 1 / span 2;
@@ -5414,10 +5418,6 @@ html {
   padding: 0;
   margin: 0;
   border: 0;
-}
-
-.enemy-dock-body:disabled {
-  opacity: 0.55;
 }
 
 .enemy-dock .preset-row {
@@ -5470,6 +5470,54 @@ html {
 @media (max-width: 1180px) {
   .enemy-dock {
     max-height: none;
+  }
+}
+
+/* Keep the palette readable when the center stage gets narrow at large UI scales. */
+.stage {
+  container-type: inline-size;
+}
+
+@container (max-width: 560px) {
+  .enemy-dock {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    max-height: none;
+    padding: 7px 10px 8px 12px;
+  }
+
+  .enemy-dock-head {
+    grid-row: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    align-items: center;
+    min-width: 0;
+    padding: 0 0 6px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .enemy-dock-kicker {
+    display: none;
+  }
+
+  .enemy-dock-target {
+    white-space: normal;
+  }
+
+  .enemy-dock-body,
+  .enemy-dock-hint {
+    grid-column: 1;
+  }
+
+  .enemy-dock .preset-row {
+    flex-basis: 100%;
+  }
+
+  .enemy-dock .add-row {
+    flex: 1 1 100%;
+    min-width: 0;
   }
 }
 

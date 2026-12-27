@@ -638,6 +638,26 @@ export function addEnemyTag(project: Project, beatId: string, rawName: string, c
   });
 }
 
+/**
+ * Add one enemy to a Beat, or increase the count of the matching enemy by one.
+ * Matching is case-insensitive; a first addition stays at the default count of 1.
+ */
+export function addOrIncrementEnemyTag(project: Project, beatId: string, rawName: string): Project {
+  const name = rawName.trim();
+  if (!name) return project;
+  const beat = project.beats.find((b) => b.id === beatId);
+  if (!beat) return project;
+  const existing = beat.enemies.find((e) => e.name.toLowerCase() === name.toLowerCase());
+  if (!existing) return addEnemyTag(project, beatId, name);
+  return updateBeat(project, beatId, (b) => {
+    const tag = b.enemies.find((e) => e.id === existing.id);
+    if (!tag) return;
+    const normalized = normalizeCount((tag.count ?? 1) + 1);
+    if (normalized === undefined) delete tag.count;
+    else tag.count = normalized;
+  });
+}
+
 /** Add a custom enemy label to the reusable preset library (case-insensitive, no duplicates). */
 export function addEnemyPreset(project: Project, rawName: string): Project {
   const name = rawName.trim();
