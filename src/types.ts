@@ -73,8 +73,8 @@ export interface DisplayOptions {
 }
 
 export interface Project {
-  /** v14 adds enemy categories and preset category assignments; v1–v13 are migrated. */
-  version: 14;
+  /** v15 adds preset enemy notes; v14 and earlier files are migrated. */
+  version: 15;
   title: string;
   durationMs: number;
   /** Time-grid step used by snapping during drags, in milliseconds. */
@@ -85,6 +85,8 @@ export interface Project {
   enemyCategories: EnemyCategory[];
   /** Preset name (exact, canonical) -> category id. Missing key means uncategorized. */
   enemyPresetCategories: Record<string, string>;
+  /** Preset name (exact, canonical) -> optional design note (editor-only metadata). */
+  enemyPresetNotes: Record<string, string>;
   environments: EnvSegment[];
   beats: Beat[];
   tension: {

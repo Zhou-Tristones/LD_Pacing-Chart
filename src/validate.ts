@@ -1,6 +1,7 @@
 import {
   DEFAULT_ENEMY_PRESETS,
   ENEMY_NAME_MAX_LENGTH,
+  ENEMY_NOTE_MAX_LENGTH,
   findEnemyPresetIndex,
 } from './enemies';
 import { newId } from './ids';
@@ -93,7 +94,7 @@ function tensionStyleValue(
 /**
  * Validate and normalize an imported / autosaved project.
  * Accepts v1 projects (0–100 emotion scale), v2 projects (older curve/point style
- * limits) and v3–v14 projects. Everything is written back as version 14; a legacy
+ * limits) and v3–v15 projects. Everything is written back as version 15; a legacy
  * `display.showAxes` field is ignored because axes are no longer drawn, older files
  * without `enemyPresets` receive the default library, and points without an `event`
  * keep an empty event note. The undecided Beat kind is preserved, without a custom colour.
@@ -104,7 +105,8 @@ function tensionStyleValue(
  * grid step (`snapMs`) and defaults it to 1 second when missing. v13 adds the optional
  * control-point `label`; files without it stay unlabeled.
  * v14 adds enemy categories and preset category assignments; missing fields default to
- * a flat empty category list and the uncategorized bucket.
+ * a flat empty category list and the uncategorized bucket. v15 adds optional preset
+ * enemy notes; files without them default to an empty note map.
  * Throws a user-facing Chinese error message when the data is not a valid project.
  */
 export function parseProject(input: unknown): Project {
@@ -123,9 +125,10 @@ export function parseProject(input: unknown): Project {
     o.version !== 11 &&
     o.version !== 12 &&
     o.version !== 13 &&
-    o.version !== 14
+    o.version !== 14 &&
+    o.version !== 15
   ) {
-    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7、8、9、10、11、12、13 与 14）`);
+    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7、8、9、10、11、12、13、14 与 15）`);
   }
   const legacyScale = o.version === 1;
   const legacyStyle = o.version === 1 || o.version === 2;
@@ -196,6 +199,23 @@ export function parseProject(input: unknown): Project {
       const presetIndex = findEnemyPresetIndex(enemyPresets, rawKey);
       if (presetIndex < 0 || !categoryIds.has(rawValue)) return;
       enemyPresetCategories[enemyPresets[presetIndex]] = rawValue;
+    });
+  }
+
+  const enemyPresetNotes: Record<string, string> = {};
+  if (o.enemyPresetNotes !== undefined) {
+    if (!o.enemyPresetNotes || typeof o.enemyPresetNotes !== 'object' || Array.isArray(o.enemyPresetNotes)) {
+      fail('enemyPresetNotes 必须是对象');
+    }
+    Object.entries(o.enemyPresetNotes as Record<string, unknown>).forEach(([rawKey, rawValue]) => {
+      if (typeof rawValue !== 'string') fail(`enemyPresetNotes.${rawKey} 必须是字符串`);
+      const presetIndex = findEnemyPresetIndex(enemyPresets, rawKey);
+      if (presetIndex < 0) return;
+      const note = rawValue.trim();
+      if (Array.from(note).length > ENEMY_NOTE_MAX_LENGTH) {
+        fail(`enemyPresetNotes.${rawKey} 不能超过 ${ENEMY_NOTE_MAX_LENGTH} 个字符`);
+      }
+      if (note) enemyPresetNotes[enemyPresets[presetIndex]] = note;
     });
   }
 
@@ -401,13 +421,14 @@ export function parseProject(input: unknown): Project {
   };
 
   const project: Project = {
-    version: 14,
+    version: 15,
     title,
     durationMs,
     snapMs,
     enemyPresets,
     enemyCategories,
     enemyPresetCategories,
+    enemyPresetNotes,
     environments,
     beats,
     tension: {
