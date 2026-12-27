@@ -6249,7 +6249,9 @@ html {
 }
 
 .preset-note-preview {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 3px;
   width: 100%;
   padding: 0;
   border: 0;
@@ -6259,14 +6261,26 @@ html {
   font-size: 9.5px;
   line-height: 1.3;
   text-align: left;
-  white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
 }
 
 .preset-note-preview:hover {
   color: var(--ink-soft);
+}
+
+.preset-note-info {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  color: var(--muted);
+}
+
+.preset-note-preview-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .preset-note-form {
