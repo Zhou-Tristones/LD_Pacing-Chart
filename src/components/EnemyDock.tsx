@@ -761,10 +761,21 @@ export function EnemyDock({
     setDockHeight(null);
   }
 
+  function deleteCategoryNow(category: { id: string; name: string }, movesPresets: boolean) {
+    onEdit((current) => deleteEnemyCategory(current, category.id));
+    notify(
+      movesPresets
+        ? tr('已删除类别「{name}」，其预设已移入未分类', { name: category.name })
+        : tr('已删除类别「{name}」', { name: category.name }),
+    );
+  }
+
   function confirmDeleteCategory() {
     if (!deletingCategory) return;
-    onEdit((current) => deleteEnemyCategory(current, deletingCategory.id));
-    notify(tr('已删除类别「{name}」，其预设已移入未分类', { name: deletingCategory.name }));
+    const movesPresets = project.enemyPresets.some(
+      (name) => project.enemyPresetCategories[name] === deletingCategory.id,
+    );
+    deleteCategoryNow(deletingCategory, movesPresets);
     setCategoryDeleteTarget(null);
   }
 
@@ -952,6 +963,11 @@ export function EnemyDock({
                               title={tr('删除类别')}
                               onClick={(event) => {
                                 event.stopPropagation();
+                                // 空类别（没有预设敌人）直接删除，无需确认弹窗。
+                                if (presets.length === 0) {
+                                  deleteCategoryNow(activeCat, false);
+                                  return;
+                                }
                                 setCategoryDeleteTarget(activeCat.id);
                               }}
                             >
