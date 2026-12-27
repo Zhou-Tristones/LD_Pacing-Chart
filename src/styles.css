@@ -6074,42 +6074,49 @@ html {
 }
 
 .preset-add-card {
+  --preset-add-bg: #dcf1de;
+  --preset-add-bg-hover: #c9ead0;
+  --preset-add-border: #8cc79a;
+  --preset-add-border-hover: #3f9a5c;
+  --preset-add-ink: #23834a;
+  --preset-add-ink-hover: #166534;
   display: inline-flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
   justify-self: start;
-  gap: 2px;
-  width: 104px;
+  align-self: stretch;
+  width: 36px;
   min-height: 50px;
-  padding: 4px 8px;
-  border: 1px dashed color-mix(in srgb, var(--ink) 34%, var(--line));
+  padding: 0;
+  border: 1px dashed var(--preset-add-border);
   border-radius: 5px;
-  background: color-mix(in srgb, var(--panel) 35%, transparent);
-  color: var(--ink-soft);
+  background: var(--preset-add-bg);
+  color: var(--preset-add-ink);
   font: inherit;
-  font-size: 10px;
-  line-height: 1.2;
-  white-space: nowrap;
+  line-height: 1;
   cursor: pointer;
   transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
 }
 
 .preset-add-plus {
-  font-size: 17px;
-  font-weight: 500;
+  font-size: 22px;
+  font-weight: 600;
   line-height: 1;
 }
 
 .preset-add-card:hover {
-  border-color: color-mix(in srgb, var(--ink) 55%, var(--line));
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
-  color: var(--ink);
+  border-color: var(--preset-add-border-hover);
+  background: var(--preset-add-bg-hover);
+  color: var(--preset-add-ink-hover);
 }
 
 :root[data-theme='dark'] .preset-add-card {
-  border-color: color-mix(in srgb, var(--ink) 26%, var(--line));
-  color: color-mix(in srgb, var(--ink) 62%, transparent);
+  --preset-add-bg: #152a21;
+  --preset-add-bg-hover: #1b3a2c;
+  --preset-add-border: #3f8562;
+  --preset-add-border-hover: #63b487;
+  --preset-add-ink: #7bd6b5;
+  --preset-add-ink-hover: #a7ecd0;
 }
 
 .enemy-dialog {

@@ -1204,7 +1204,6 @@ export function EnemyDock({
                         onClick={() => createUntitledPreset(pane.id)}
                       >
                         <span className="preset-add-plus" aria-hidden="true">+</span>
-                        <span>{tr('添加预设敌人')}</span>
                       </button>
                     </div>
                   </div>
