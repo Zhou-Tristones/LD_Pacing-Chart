@@ -10,6 +10,12 @@ export interface EnemyTag {
   count?: number;
 }
 
+/** User-defined enemy category. Flat list; preset membership is stored separately. */
+export interface EnemyCategory {
+  id: string;
+  name: string;
+}
+
 export interface Beat {
   id: string;
   startMs: number;
@@ -67,14 +73,18 @@ export interface DisplayOptions {
 }
 
 export interface Project {
-  /** v13 adds optional control-point labels; v1–v12 files are migrated on import. */
-  version: 13;
+  /** v14 adds enemy categories and preset category assignments; v1–v13 are migrated. */
+  version: 14;
   title: string;
   durationMs: number;
   /** Time-grid step used by snapping during drags, in milliseconds. */
   snapMs: SnapStepMs;
   /** Labels offered as shortcuts in the “add enemy” area. Existing Beat tags are independent. */
   enemyPresets: string[];
+  /** Ordered flat category list; “未分类” is implicit and not stored here. */
+  enemyCategories: EnemyCategory[];
+  /** Preset name (exact, canonical) -> category id. Missing key means uncategorized. */
+  enemyPresetCategories: Record<string, string>;
   environments: EnvSegment[];
   beats: Beat[];
   tension: {

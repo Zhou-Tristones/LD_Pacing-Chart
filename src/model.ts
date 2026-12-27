@@ -31,6 +31,7 @@ import {
 import type {
   Beat,
   DisplayOptions,
+  EnemyCategory,
   EnemyTag,
   EnvSegment,
   Project,
@@ -44,6 +45,8 @@ export function cloneProject(project: Project): Project {
     ...project,
     display: { ...project.display },
     enemyPresets: [...project.enemyPresets],
+    enemyCategories: project.enemyCategories.map((c) => ({ ...c })),
+    enemyPresetCategories: { ...project.enemyPresetCategories },
     environments: project.environments.map((e) => ({ ...e })),
     beats: project.beats.map((b) => ({ ...b, enemies: b.enemies.map((e) => ({ ...e })) })),
     tension: { ...project.tension, points: project.tension.points.map((p) => ({ ...p })) },
@@ -658,22 +661,142 @@ export function addOrIncrementEnemyTag(project: Project, beatId: string, rawName
   });
 }
 
-/** Add a custom enemy label to the reusable preset library (case-insensitive, no duplicates). */
-export function addEnemyPreset(project: Project, rawName: string): Project {
+/** Decrease one enemy count on a Beat; reaching zero removes the tag. Locked Beats are untouched. */
+export function decrementEnemyTag(project: Project, beatId: string, rawName: string): Project {
+  const name = rawName.trim();
+  if (!name) return project;
+  const beat = project.beats.find((b) => b.id === beatId);
+  if (!beat || beat.locked) return project;
+  const existing = beat.enemies.find((e) => e.name.toLowerCase() === name.toLowerCase());
+  if (!existing) return project;
+  if ((existing.count ?? 1) > 1) {
+    return updateBeat(project, beatId, (b) => {
+      const tag = b.enemies.find((e) => e.id === existing.id);
+      if (!tag) return;
+      const next = (tag.count ?? 1) - 1;
+      if (next > 1) tag.count = next;
+      else delete tag.count;
+    });
+  }
+  return updateBeat(project, beatId, (b) => {
+    b.enemies = b.enemies.filter((e) => e.id !== existing.id);
+  });
+}
+
+export type EnemyCategoryNameProblem = 'empty' | 'reserved' | 'too-long' | 'duplicate' | null;
+
+/** Validate a category name against the project's flat category list. */
+export function enemyCategoryNameProblem(
+  project: Project,
+  rawName: string,
+  ignoreId?: string,
+): EnemyCategoryNameProblem {
+  const name = rawName.trim();
+  if (!name) return 'empty';
+  const lower = name.toLowerCase();
+  if (lower === '未分类' || lower === 'uncategorized') return 'reserved';
+  if (Array.from(name).length > ENEMY_NAME_MAX_LENGTH) return 'too-long';
+  if (
+    project.enemyCategories.some(
+      (category) => category.id !== ignoreId && category.name.toLowerCase() === lower,
+    )
+  ) {
+    return 'duplicate';
+  }
+  return null;
+}
+
+/** Add a new flat enemy category. */
+export function addEnemyCategory(project: Project, rawName: string, id?: string): Project {
+  const name = rawName.trim();
+  if (enemyCategoryNameProblem(project, name)) return project;
+  let nextId = id && id.trim() ? id.trim() : newId('cat');
+  while (project.enemyCategories.some((category) => category.id === nextId)) nextId = newId('cat');
+  return updateProject(project, (draft) => {
+    draft.enemyCategories.push({ id: nextId, name });
+  });
+}
+
+/** Rename a category; duplicates, the reserved “未分类” name and overlong names are rejected. */
+export function renameEnemyCategory(project: Project, categoryId: string, rawName: string): Project {
+  const category = project.enemyCategories.find((c) => c.id === categoryId);
+  if (!category) return project;
+  const name = rawName.trim();
+  if (enemyCategoryNameProblem(project, name, categoryId)) return project;
+  if (category.name === name) return project;
+  return updateProject(project, (draft) => {
+    const target = draft.enemyCategories.find((c) => c.id === categoryId);
+    if (target) target.name = name;
+  });
+}
+
+/** Delete a category; its presets move to uncategorized and Beat enemy tags stay untouched. */
+export function deleteEnemyCategory(project: Project, categoryId: string): Project {
+  if (!project.enemyCategories.some((category) => category.id === categoryId)) return project;
+  return updateProject(project, (draft) => {
+    draft.enemyCategories = draft.enemyCategories.filter((category) => category.id !== categoryId);
+    for (const [preset, id] of Object.entries(draft.enemyPresetCategories)) {
+      if (id === categoryId) delete draft.enemyPresetCategories[preset];
+    }
+  });
+}
+
+/**
+ * Add a custom enemy label to the reusable preset library (case-insensitive, no duplicates).
+ * An optional category puts the preset in that flat category; omitted means uncategorized.
+ */
+export function addEnemyPreset(
+  project: Project,
+  rawName: string,
+  categoryId?: string | null,
+): Project {
   const name = rawName.trim();
   if (!name || Array.from(name).length > ENEMY_NAME_MAX_LENGTH) return project;
   if (findEnemyPresetIndex(project.enemyPresets, name) >= 0) return project;
   return updateProject(project, (draft) => {
     draft.enemyPresets.push(name);
+    if (
+      categoryId &&
+      draft.enemyCategories.some((category) => category.id === categoryId)
+    ) {
+      draft.enemyPresetCategories[name] = categoryId;
+    }
   });
 }
 
-/** Remove one label from the preset library only; existing Beat enemy tags are untouched. */
+/** Remove a preset everywhere: the library entry and every Beat tag with the same name. */
 export function removeEnemyPreset(project: Project, rawName: string): Project {
   const idx = findEnemyPresetIndex(project.enemyPresets, rawName);
   if (idx < 0) return project;
+  const canonical = project.enemyPresets[idx];
+  const key = canonical.trim().toLowerCase();
   return updateProject(project, (draft) => {
     draft.enemyPresets.splice(idx, 1);
+    delete draft.enemyPresetCategories[canonical];
+    for (const beat of draft.beats) {
+      beat.enemies = beat.enemies.filter((enemy) => enemy.name.trim().toLowerCase() !== key);
+    }
+  });
+}
+
+/** Move an existing preset between flat categories (or to uncategorized). Beat tags are untouched. */
+export function moveEnemyPresetToCategory(
+  project: Project,
+  rawName: string,
+  categoryId: string | null,
+): Project {
+  const idx = findEnemyPresetIndex(project.enemyPresets, rawName);
+  if (idx < 0) return project;
+  const canonical = project.enemyPresets[idx];
+  const target =
+    categoryId && project.enemyCategories.some((category) => category.id === categoryId)
+      ? categoryId
+      : null;
+  const current = project.enemyPresetCategories[canonical] ?? null;
+  if (current === target) return project;
+  return updateProject(project, (draft) => {
+    if (target) draft.enemyPresetCategories[canonical] = target;
+    else delete draft.enemyPresetCategories[canonical];
   });
 }
 
@@ -1101,11 +1224,13 @@ export function makeSampleProject(): Project {
     showMetricScale: true,
   };
   return {
-    version: 13,
+    version: 14,
     title: '关卡节奏示例',
     durationMs: 528000,
     snapMs: DEFAULT_SNAP_MS,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],
+    enemyCategories: [],
+    enemyPresetCategories: {},
     environments,
     beats,
     tension: {
@@ -1126,11 +1251,13 @@ export function makeBlankProject(): Project {
   const p1 = newId('pt');
   const p2 = newId('pt');
   return {
-    version: 13,
+    version: 14,
     title: '未命名关卡',
     durationMs: 120000,
     snapMs: DEFAULT_SNAP_MS,
     enemyPresets: [...DEFAULT_ENEMY_PRESETS],
+    enemyCategories: [],
+    enemyPresetCategories: {},
     environments: [{ id: envId, startMs: 0, endMs: 120000, kind: 'environment', label: 'OUTDOOR', color: COLORS.outdoor }],
     beats: [
       { id: ids[0], startMs: 0, endMs: 30000, kind: 'traversal', label: '', labelLayout: 'auto', enemies: [] },

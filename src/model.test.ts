@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addEnemyCategory,
   addEnemyPreset,
   addOrIncrementEnemyTag,
   addEnemyTag,
@@ -7,6 +8,9 @@ import {
   createPendingBeatByDrag,
   deleteBeat,
   deleteEnv,
+  decrementEnemyTag,
+  deleteEnemyCategory,
+  enemyCategoryNameProblem,
   extendDurationWithPendingBeat,
   mergeBeatLeft,
   mergeBeatRight,
@@ -14,6 +18,7 @@ import {
   mergeEnvRight,
   moveBeatBoundary,
   moveEnvBoundary,
+  moveEnemyPresetToCategory,
   moveEnemyTag,
   moveLockedBeat,
   moveTensionPoint,
@@ -21,6 +26,7 @@ import {
   removeEnemyPreset,
   removeEnemyTag,
   removeTensionPoint,
+  renameEnemyCategory,
   setBeatLocked,
   setDuration,
   setPointOwner,
@@ -51,7 +57,7 @@ function must<T>(value: T | null | undefined): T {
 describe('project factories', () => {
   it('builds the 13-beat reference sample', () => {
     const p = makeSampleProject();
-    expect(p.version).toBe(13);
+    expect(p.version).toBe(14);
     expect(p.durationMs).toBe(528000);
     expect(p.beats).toHaveLength(13);
     expect(p.environments).toHaveLength(4);
@@ -74,7 +80,7 @@ describe('project factories', () => {
 
   it('builds the blank template', () => {
     const p = makeBlankProject();
-    expect(p.version).toBe(13);
+    expect(p.version).toBe(14);
     expect(p.durationMs).toBe(120000);
     expect(p.beats.map((b) => [b.startMs, b.endMs])).toEqual([
       [0, 30000],
@@ -799,19 +805,76 @@ describe('enemy preset library', () => {
     expect(addEnemyPreset(p, '一'.repeat(24)).enemyPresets).toContain('一'.repeat(24));
   });
 
-  it('removes preset entries without touching existing Beat enemy tags', () => {
+  it('removes a preset everywhere, including every Beats enemy tag', () => {
     const p = makeSampleProject();
     const removed = removeEnemyPreset(p, 'melee');
     expect(removed.enemyPresets).toEqual(['RANGE', 'MID-BOSS', 'SNIPER', 'BOSS']);
-    expect(removed.beats[1].enemies.map((e) => e.name)).toEqual(['MELEE', 'RANGE', 'MID-BOSS']);
+    expect(removed.beats.every((beat) => beat.enemies.every((e) => e.name !== 'MELEE'))).toBe(true);
+    expect(removed.beats[1].enemies.map((e) => e.name)).toEqual(['RANGE', 'MID-BOSS']);
     expect(p.enemyPresets).toEqual([...DEFAULT_ENEMY_PRESETS]);
+    expect(p.beats[1].enemies).toHaveLength(3);
     expect(removeEnemyPreset(p, 'NOT-THERE')).toBe(p);
     expect(removeEnemyPreset(p, '  ')).toBe(p);
 
     const allGone = DEFAULT_ENEMY_PRESETS.reduce((cur, name) => removeEnemyPreset(cur, name), p);
     expect(allGone.enemyPresets).toEqual([]);
-    expect(allGone.beats[1].enemies).toHaveLength(3);
-    expect(allGone.beats[11].enemies.map((e) => e.name)).toEqual(['BOSS']);
+    expect(allGone.beats.every((beat) => beat.enemies.length === 0)).toBe(true);
+  });
+
+  it('decrements an enemy count and removes the tag at zero', () => {
+    const p = makeSampleProject();
+    const twice = addOrIncrementEnemyTag(p, 'beat-2', 'MELEE');
+    const once = decrementEnemyTag(twice, 'beat-2', 'MELEE');
+    const gone = decrementEnemyTag(once, 'beat-2', 'MELEE');
+    expect(twice.beats[1].enemies.find((e) => e.name === 'MELEE')?.count).toBe(2);
+    expect(once.beats[1].enemies.find((e) => e.name === 'MELEE')).toMatchObject({ name: 'MELEE' });
+    expect(once.beats[1].enemies.find((e) => e.name === 'MELEE')?.count).toBeUndefined();
+    expect(gone.beats[1].enemies.some((e) => e.name === 'MELEE')).toBe(false);
+    const locked = setBeatLocked(twice, 'beat-2', true);
+    expect(decrementEnemyTag(locked, 'beat-2', 'MELEE')).toBe(locked);
+    expect(decrementEnemyTag(p, 'beat-2', 'NOT-THERE')).toBe(p);
+  });
+
+  it('adds, renames and deletes flat categories while keeping Beat tags', () => {
+    const p = makeSampleProject();
+    const added = addEnemyCategory(p, '  Boss  ', 'cat-boss');
+    expect(added.enemyCategories).toEqual([{ id: 'cat-boss', name: 'Boss' }]);
+    expect(addEnemyCategory(added, 'boss')).toBe(added);
+    expect(addEnemyCategory(added, '  ')).toBe(added);
+    expect(addEnemyCategory(added, '未分类')).toBe(added);
+    expect(addEnemyCategory(added, 'Uncategorized')).toBe(added);
+    expect(addEnemyCategory(added, 'x'.repeat(25))).toBe(added);
+    expect(addEnemyCategory(added, 'Boss', 'cat-boss')).toBe(added);
+    expect(enemyCategoryNameProblem(added, ' boss ')).toBe('duplicate');
+    expect(enemyCategoryNameProblem(added, '未分类')).toBe('reserved');
+    const renamed = renameEnemyCategory(added, 'cat-boss', 'Elite');
+    expect(renamed.enemyCategories[0]).toEqual({ id: 'cat-boss', name: 'Elite' });
+    const categorized = addEnemyPreset(added, 'DRAGON', 'cat-boss');
+    expect(categorized.enemyPresetCategories.DRAGON).toBe('cat-boss');
+    const renamedAfter = renameEnemyCategory(categorized, 'cat-boss', 'Elite');
+    expect(renamedAfter.enemyPresetCategories.DRAGON).toBe('cat-boss');
+    const deleted = deleteEnemyCategory(renamedAfter, 'cat-boss');
+    expect(deleted.enemyCategories).toEqual([]);
+    expect(deleted.enemyPresetCategories.DRAGON).toBeUndefined();
+    expect(deleted.enemyPresets).toContain('DRAGON');
+    expect(deleted.beats).toEqual(renamedAfter.beats);
+    expect(deleteEnemyCategory(deleted, 'missing')).toBe(deleted);
+  });
+
+  it('moves presets between categories and clears stale category assignments', () => {
+    const base = addEnemyCategory(makeSampleProject(), 'Boss', 'cat-boss');
+    const added = addEnemyPreset(base, 'DRAGON', 'cat-boss');
+    expect(added.enemyPresetCategories).toEqual({ DRAGON: 'cat-boss' });
+    expect(addEnemyPreset(base, 'GOBLIN', 'missing-category').enemyPresetCategories).toEqual({});
+    const moved = moveEnemyPresetToCategory(added, 'dragon', null);
+    expect(moved.enemyPresetCategories).toEqual({});
+    expect(moveEnemyPresetToCategory(moved, 'DRAGON', null)).toBe(moved);
+    const recategorized = moveEnemyPresetToCategory(moved, 'DRAGON', 'cat-boss');
+    expect(recategorized.enemyPresetCategories.DRAGON).toBe('cat-boss');
+    const removed = removeEnemyPreset(recategorized, 'dragon');
+    expect(removed.enemyPresetCategories).toEqual({});
+    expect(removed.enemyPresets).not.toContain('DRAGON');
+    expect(removed.beats).toEqual(recategorized.beats);
   });
 });
 
@@ -1425,7 +1488,7 @@ describe('snapping', () => {
   it('changes the grid when the project snap step changes', () => {
     const p = setSnapMs(makeSampleProject(), 5000);
     expect(p.snapMs).toBe(5000);
-    expect(p.version).toBe(13);
+    expect(p.version).toBe(14);
     expect(snapTimeMs(7300, p)).toBe(5000);
     expect(snapTimeMs(7800, p)).toBe(10000);
     expect(setSnapMs(p, 5000)).toBe(p);

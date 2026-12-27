@@ -24,6 +24,7 @@ import type {
   Beat,
   BeatKind,
   DisplayOptions,
+  EnemyCategory,
   EnemyTag,
   EnvKind,
   EnvSegment,
@@ -92,7 +93,7 @@ function tensionStyleValue(
 /**
  * Validate and normalize an imported / autosaved project.
  * Accepts v1 projects (0–100 emotion scale), v2 projects (older curve/point style
- * limits) and v3–v13 projects. Everything is written back as version 13; a legacy
+ * limits) and v3–v14 projects. Everything is written back as version 14; a legacy
  * `display.showAxes` field is ignored because axes are no longer drawn, older files
  * without `enemyPresets` receive the default library, and points without an `event`
  * keep an empty event note. The undecided Beat kind is preserved, without a custom colour.
@@ -102,6 +103,8 @@ function tensionStyleValue(
  * ownership overrides are dropped after the Beat layout is validated. v12 adds the snap
  * grid step (`snapMs`) and defaults it to 1 second when missing. v13 adds the optional
  * control-point `label`; files without it stay unlabeled.
+ * v14 adds enemy categories and preset category assignments; missing fields default to
+ * a flat empty category list and the uncategorized bucket.
  * Throws a user-facing Chinese error message when the data is not a valid project.
  */
 export function parseProject(input: unknown): Project {
@@ -119,9 +122,10 @@ export function parseProject(input: unknown): Project {
     o.version !== 10 &&
     o.version !== 11 &&
     o.version !== 12 &&
-    o.version !== 13
+    o.version !== 13 &&
+    o.version !== 14
   ) {
-    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7、8、9、10、11、12 与 13）`);
+    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7、8、9、10、11、12、13 与 14）`);
   }
   const legacyScale = o.version === 1;
   const legacyStyle = o.version === 1 || o.version === 2;
@@ -151,6 +155,47 @@ export function parseProject(input: unknown): Project {
       }
       if (findEnemyPresetIndex(enemyPresets, name) >= 0) return;
       enemyPresets.push(name);
+    });
+  }
+
+  const enemyCategories: EnemyCategory[] = [];
+  if (o.enemyCategories !== undefined) {
+    if (!Array.isArray(o.enemyCategories)) fail('enemyCategories 必须是数组');
+    const seenNames = new Set<string>();
+    const seenIds = new Set<string>();
+    o.enemyCategories.forEach((raw, i) => {
+      const path = `enemyCategories[${i}]`;
+      const c = asObject(raw, path);
+      if (typeof c.name !== 'string') fail(`${path}.name 必须是字符串`);
+      const name = c.name.trim();
+      if (!name) fail(`${path}.name 不能为空`);
+      if (Array.from(name).length > ENEMY_NAME_MAX_LENGTH) {
+        fail(`${path}.name 不能超过 ${ENEMY_NAME_MAX_LENGTH} 个字符`);
+      }
+      const lower = name.toLowerCase();
+      if (lower === '未分类' || lower === 'uncategorized') {
+        fail(`${path}.name 使用了保留名称“未分类”`);
+      }
+      if (seenNames.has(lower)) fail(`${path}.name 重复：${name}`);
+      seenNames.add(lower);
+      let id = typeof c.id === 'string' && c.id ? c.id : newId('cat');
+      while (seenIds.has(id)) id = newId('cat');
+      seenIds.add(id);
+      enemyCategories.push({ id, name });
+    });
+  }
+
+  const enemyPresetCategories: Record<string, string> = {};
+  if (o.enemyPresetCategories !== undefined) {
+    if (!o.enemyPresetCategories || typeof o.enemyPresetCategories !== 'object' || Array.isArray(o.enemyPresetCategories)) {
+      fail('enemyPresetCategories 必须是对象');
+    }
+    const categoryIds = new Set(enemyCategories.map((category) => category.id));
+    Object.entries(o.enemyPresetCategories as Record<string, unknown>).forEach(([rawKey, rawValue]) => {
+      if (typeof rawValue !== 'string') fail(`enemyPresetCategories.${rawKey} 必须是字符串`);
+      const presetIndex = findEnemyPresetIndex(enemyPresets, rawKey);
+      if (presetIndex < 0 || !categoryIds.has(rawValue)) return;
+      enemyPresetCategories[enemyPresets[presetIndex]] = rawValue;
     });
   }
 
@@ -356,11 +401,13 @@ export function parseProject(input: unknown): Project {
   };
 
   const project: Project = {
-    version: 13,
+    version: 14,
     title,
     durationMs,
     snapMs,
     enemyPresets,
+    enemyCategories,
+    enemyPresetCategories,
     environments,
     beats,
     tension: {
