@@ -955,7 +955,20 @@ export function EnemyDock({
                                 setCategoryDeleteTarget(activeCat.id);
                               }}
                             >
-                              ×
+                              <svg
+                                className="category-tab-delete-icon"
+                                viewBox="0 0 10 10"
+                                width="7"
+                                height="7"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.5"
+                                strokeLinecap="round"
+                                aria-hidden="true"
+                                focusable="false"
+                              >
+                                <path d="M2 2L8 8M8 2L2 8" />
+                              </svg>
                             </button>
                           )}
                         </span>

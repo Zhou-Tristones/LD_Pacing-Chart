@@ -5769,7 +5769,7 @@ html {
 }
 
 .category-tab-item.has-delete {
-  margin-right: 4px;
+  margin-right: 3px;
 }
 
 .category-tab {
@@ -5876,24 +5876,27 @@ html {
 
 .category-tab-delete {
   position: absolute;
-  top: -4px;
-  right: -4px;
+  top: -3px;
+  right: -3px;
   z-index: 2;
   display: inline-grid;
   place-items: center;
-  width: 13px;
-  height: 13px;
+  width: 10px;
+  height: 10px;
   padding: 0;
   border: 1px solid var(--danger-border-strong);
   border-radius: 50%;
   background: var(--danger-soft);
   color: var(--danger);
-  font: inherit;
-  font-size: 9px;
-  font-weight: 600;
-  line-height: 1;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.category-tab-delete-icon {
+  display: block;
+  width: 7px;
+  height: 7px;
+  pointer-events: none;
 }
 
 .category-tab-delete:hover {
