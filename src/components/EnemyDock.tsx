@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -64,6 +65,9 @@ const MIN_DOCK_HEIGHT = 64;
 const MAX_DOCK_HEIGHT = 520;
 const DOCK_HEIGHT_STEP = 16;
 const PRESET_REVEAL_DURATION_MS = 2000;
+const CATEGORY_FLIP_DURATION_MS = 170;
+const CATEGORY_FLIP_EASING = 'cubic-bezier(0.2, 0.7, 0.2, 1)';
+const CATEGORY_FLIP_ANIMATION_ID = 'category-tab-flip';
 
 /** A chart enemy-row click asking the palette to show and pulse that enemy's preset. */
 export interface PresetRevealRequest {
@@ -193,6 +197,11 @@ export function EnemyDock({
   }, [layout]);
 
   const [draggingCategory, setDraggingCategory] = useState<string | null>(null);
+  const [categoryPreview, setCategoryPreview] = useState<{
+    paneId: string;
+    targetIndex?: number;
+  } | null>(null);
+  const [draggedTabWidth, setDraggedTabWidth] = useState(0);
   const [splitDropTarget, setSplitDropTarget] = useState<{
     paneId: string;
     side: DockSide;
@@ -265,6 +274,55 @@ export function EnemyDock({
   }, [deleteDialogOpen]);
 
   const panesRef = useRef<HTMLDivElement | null>(null);
+  const tabFlipPositionsRef = useRef(new Map<string, { x: number; y: number }>());
+  // FLIP: after the tabs reflow (drag preview order or committed layout), slide each
+  // tab from its previous layout position to the new one. Only transforms are applied,
+  // so the HTML5 drag source stays mounted and the drag operation is never interrupted.
+  useLayoutEffect(() => {
+    const root = panesRef.current;
+    if (!root) return;
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const nodes = Array.from(
+      root.querySelectorAll<HTMLElement>('.category-tab-item[data-flip-key]'),
+    );
+    const next = new Map<string, { x: number; y: number }>();
+    for (const node of nodes) {
+      const key = node.dataset.flipKey;
+      if (!key) continue;
+      const position = { x: node.offsetLeft, y: node.offsetTop };
+      next.set(key, position);
+      const previous = tabFlipPositionsRef.current.get(key);
+      if (!previous || reduceMotion) continue;
+      if (Math.abs(previous.x - position.x) < 0.5 && Math.abs(previous.y - position.y) < 0.5) {
+        continue;
+      }
+      const style = window.getComputedStyle(node);
+      const matrix =
+        style.transform && style.transform !== 'none'
+          ? new DOMMatrixReadOnly(style.transform)
+          : null;
+      const carriedX = matrix ? matrix.m41 : 0;
+      const carriedY = matrix ? matrix.m42 : 0;
+      for (const animation of node.getAnimations()) {
+        if (animation.id === CATEGORY_FLIP_ANIMATION_ID) animation.cancel();
+      }
+      const dx = previous.x - position.x + carriedX;
+      const dy = previous.y - position.y + carriedY;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      node.animate(
+        [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0px, 0px)' }],
+        {
+          duration: CATEGORY_FLIP_DURATION_MS,
+          easing: CATEGORY_FLIP_EASING,
+          id: CATEGORY_FLIP_ANIMATION_ID,
+        },
+      );
+    }
+    tabFlipPositionsRef.current = next;
+  });
   const sectionRef = useRef<HTMLElement | null>(null);
   const dockResizeRef = useRef<{ startY: number; startHeight: number; zoom: number } | null>(null);
   const [dockHeight, setDockHeight] = useState<number | null>(() => readDockHeight());
@@ -663,6 +721,8 @@ export function EnemyDock({
     setLayout((previous) =>
       moveCategoryTab(previous, project.enemyCategories, tabId, paneId, index),
     );
+    setCategoryPreview(null);
+    setDraggedTabWidth(0);
     setDraggingCategory(null);
     setSplitDropTarget(null);
   }
@@ -671,6 +731,8 @@ export function EnemyDock({
     if (!tabId) return;
     lastTouchedPaneRef.current = paneId;
     setLayout((previous) => splitCategoryTab(previous, project.enemyCategories, tabId, paneId, side));
+    setCategoryPreview(null);
+    setDraggedTabWidth(0);
     setDraggingCategory(null);
     setSplitDropTarget(null);
   }
@@ -678,8 +740,34 @@ export function EnemyDock({
   function startCategoryDrag(event: ReactDragEvent, categoryId: string) {
     event.dataTransfer.setData(CATEGORY_MIME, categoryId);
     event.dataTransfer.effectAllowed = 'move';
+    const item = event.currentTarget.closest<HTMLElement>('.category-tab-item');
+    const width =
+      item?.getBoundingClientRect().width ??
+      event.currentTarget.getBoundingClientRect().width;
+    setDraggedTabWidth(width);
+    setCategoryPreview(null);
     setDraggingCategory(categoryId);
     setSplitDropTarget(null);
+  }
+
+  function endCategoryDrag() {
+    setCategoryPreview(null);
+    setDraggedTabWidth(0);
+    setDraggingCategory(null);
+    setSplitDropTarget(null);
+  }
+
+  // While dragging, the real tab order is never mutated (a DOM move would cancel the
+  // native HTML5 drag). Instead the target order is previewed via CSS `order` and FLIP.
+  function previewCategoryDrop(paneId: string, targetIndex?: number) {
+    setSplitDropTarget(null);
+    setCategoryPreview((previous) =>
+      previous && previous.paneId === paneId && previous.targetIndex === targetIndex
+        ? previous
+        : targetIndex === undefined
+          ? { paneId }
+          : { paneId, targetIndex },
+    );
   }
 
   function startPresetDrag(event: ReactDragEvent, name: string) {
@@ -882,6 +970,17 @@ export function EnemyDock({
     setCategoryDeleteTarget(null);
   }
 
+  const previewLayout =
+    draggingCategory && categoryPreview
+      ? moveCategoryTab(
+          layout,
+          project.enemyCategories,
+          draggingCategory,
+          categoryPreview.paneId,
+          categoryPreview.targetIndex,
+        )
+      : layout;
+
   return (
     <section
       ref={sectionRef}
@@ -941,6 +1040,22 @@ export function EnemyDock({
             draggingCategory !== null &&
             layout.panes.length < MAX_DOCK_PANES &&
             !draggingOwnOnlyTab;
+          const previewPane = draggingCategory
+            ? previewLayout.panes.find((item) => item.id === pane.id)
+            : undefined;
+          const previewTabs = previewPane?.tabs ?? pane.tabs;
+          const draggedSourcePane = draggingCategory
+            ? layout.panes.find((item) => item.tabs.includes(draggingCategory))
+            : undefined;
+          const crossPanePreview =
+            draggingCategory !== null &&
+            categoryPreview !== null &&
+            draggedSourcePane !== undefined &&
+            categoryPreview.paneId !== draggedSourcePane.id;
+          const dropSlotOrder =
+            crossPanePreview && draggingCategory && categoryPreview?.paneId === pane.id
+              ? previewTabs.indexOf(draggingCategory)
+              : -1;
           return (
             <div
               key={pane.id}
@@ -977,10 +1092,15 @@ export function EnemyDock({
               >
                 <div className="enemy-pane-head">
                   <div
-                    className="category-tabs"
+                    className={`category-tabs${draggingCategory ? ' is-category-dragging' : ''}`}
                     role="tablist"
                     aria-label={tr('敌人类别')}
-                    onDragOver={allowCategoryDrop}
+                    onDragOver={(event) => {
+                      allowCategoryDrop(event);
+                      if (event.dataTransfer.types.includes(CATEGORY_MIME) || draggingCategory) {
+                        previewCategoryDrop(pane.id);
+                      }
+                    }}
                     onDrop={(event) => {
                       if (!event.dataTransfer.types.includes(CATEGORY_MIME) && !draggingCategory) return;
                       event.preventDefault();
@@ -991,42 +1111,97 @@ export function EnemyDock({
                     {pane.tabs.map((tab, tabIndex) => {
                       const isActive = pane.active === tab;
                       const label = tab === null ? tr('未分类') : categoryById.get(tab)?.name ?? tab;
+                      const isDragSource =
+                        draggingCategory !== null && tab !== null && tab === draggingCategory;
+                      const isLeaving = isDragSource && crossPanePreview;
+                      const isPlaceholder = isDragSource && !crossPanePreview;
+                      const previewIndex = draggingCategory ? previewTabs.indexOf(tab) : -1;
                       const editingCategory =
                         tab !== null && categoryFormPane === pane.id && categoryFormId === tab;
                       if (editingCategory) {
+                        const editingHasDelete = isActive && !!activeCat;
                         return (
-                          <input
+                          <span
                             key={tab}
-                            ref={categoryNameInputRef}
-                            type="text"
-                            className={`category-tab category-tab-input${isActive ? ' is-active' : ''}`}
-                            value={categoryName}
-                            size={Math.min(ENEMY_NAME_MAX_LENGTH, Math.max(2, categoryName.length))}
-                            onChange={(event) => setCategoryName(event.target.value)}
-                            aria-label={tr('敌人类别名称')}
-                            maxLength={ENEMY_NAME_MAX_LENGTH}
-                            autoComplete="off"
-                            autoFocus
-                            onMouseDown={(event) => event.stopPropagation()}
-                            onBlur={() => commitCategoryRename(false)}
-                            onKeyDown={(event) => {
-                              event.stopPropagation();
-                              if (event.key === 'Enter') {
-                                event.preventDefault();
-                                commitCategoryRename(true);
-                              } else if (event.key === 'Escape') {
-                                event.preventDefault();
-                                cancelCategoryRename();
-                              }
-                            }}
-                          />
+                            className={`category-tab-item is-editing${editingHasDelete ? ' has-delete' : ''}`}
+                            role="presentation"
+                            data-flip-key={`${pane.id}:${tab}`}
+                          >
+                            <input
+                              ref={categoryNameInputRef}
+                              type="text"
+                              className={`category-tab category-tab-input${isActive ? ' is-active' : ''}`}
+                              value={categoryName}
+                              size={Math.min(ENEMY_NAME_MAX_LENGTH, Math.max(2, categoryName.length))}
+                              onChange={(event) => setCategoryName(event.target.value)}
+                              aria-label={tr('敌人类别名称')}
+                              maxLength={ENEMY_NAME_MAX_LENGTH}
+                              autoComplete="off"
+                              autoFocus
+                              onMouseDown={(event) => event.stopPropagation()}
+                              onBlur={() => commitCategoryRename(false)}
+                              onKeyDown={(event) => {
+                                event.stopPropagation();
+                                if (event.key === 'Enter') {
+                                  event.preventDefault();
+                                  commitCategoryRename(true);
+                                } else if (event.key === 'Escape') {
+                                  event.preventDefault();
+                                  cancelCategoryRename();
+                                }
+                              }}
+                            />
+                            {editingHasDelete && (
+                              <span className="category-tab-delete-spacer" aria-hidden="true" />
+                            )}
+                          </span>
                         );
                       }
                       return (
                         <span
                           key={tab === null ? '__uncategorized' : tab}
-                          className={`category-tab-item${isActive && tab !== null && activeCat ? ' has-delete' : ''}`}
+                          className={`category-tab-item${isActive && tab !== null && activeCat ? ' has-delete' : ''}${isDragSource ? ' is-drag-source' : ''}${isLeaving ? ' is-drag-leaving' : ''}${isPlaceholder ? ' is-drag-placeholder' : ''}`}
                           role="presentation"
+                          data-flip-key={`${pane.id}:${tab === null ? '__uncategorized' : tab}`}
+                          style={previewIndex >= 0 ? { order: previewIndex } : undefined}
+                          onDragOver={(event) => {
+                            allowCategoryDrop(event);
+                            allowPresetDrop(event);
+                            if (
+                              event.dataTransfer.types.includes(CATEGORY_MIME) ||
+                              draggingCategory
+                            ) {
+                              event.stopPropagation();
+                              // The dragged tab itself can slide under the pointer
+                              // during preview: keep the previewed slot instead of
+                              // recomputing an index from the dragged tab's old DOM slot.
+                              if (isDragSource) return;
+                              const rect = event.currentTarget.getBoundingClientRect();
+                              const insertAfter = event.clientX >= rect.left + rect.width / 2;
+                              previewCategoryDrop(pane.id, tabIndex + (insertAfter ? 1 : 0));
+                            }
+                          }}
+                          onDrop={(event) => {
+                            if (event.dataTransfer.types.includes(PRESET_MIME) || draggingPreset) {
+                              dropPresetOnCategory(event, tab);
+                              return;
+                            }
+                            event.preventDefault();
+                            event.stopPropagation();
+                            const tabId = readDraggedCategory(event);
+                            if (tabId) {
+                              if (tabId === draggingCategory || tabId === tab) {
+                                const previewed = categoryPreview && categoryPreview.paneId === pane.id
+                                  ? categoryPreview.targetIndex
+                                  : tabIndex;
+                                moveCategoryToPane(tabId, pane.id, previewed);
+                                return;
+                              }
+                              const rect = event.currentTarget.getBoundingClientRect();
+                              const insertAfter = event.clientX >= rect.left + rect.width / 2;
+                              moveCategoryToPane(tabId, pane.id, tabIndex + (insertAfter ? 1 : 0));
+                            }
+                          }}
                         >
                           <button
                             type="button"
@@ -1041,28 +1216,9 @@ export function EnemyDock({
                               if (tab !== null) startCategoryDrag(event, tab);
                             }}
                             onDragEnd={() => {
-                              setDraggingCategory(null);
-                              setSplitDropTarget(null);
+                              endCategoryDrag();
                             }}
                             onClick={() => updatePane(pane.id, { active: tab })}
-                            onDragOver={(event) => {
-                              allowCategoryDrop(event);
-                              allowPresetDrop(event);
-                            }}
-                            onDrop={(event) => {
-                              if (event.dataTransfer.types.includes(PRESET_MIME) || draggingPreset) {
-                                dropPresetOnCategory(event, tab);
-                                return;
-                              }
-                              event.preventDefault();
-                              event.stopPropagation();
-                              const tabId = readDraggedCategory(event);
-                              if (tabId) {
-                                const rect = event.currentTarget.getBoundingClientRect();
-                                const insertAfter = event.clientX >= rect.left + rect.width / 2;
-                                moveCategoryToPane(tabId, pane.id, tabIndex + (insertAfter ? 1 : 0));
-                              }
-                            }}
                             title={
                               tab === null
                                 ? tr('未分类')
@@ -1107,6 +1263,18 @@ export function EnemyDock({
                         </span>
                       );
                     })}
+                    {dropSlotOrder >= 0 && (
+                      <span
+                        key="__category-drop-slot"
+                        className="category-tab-drop-placeholder"
+                        data-category-drop-slot={pane.id}
+                        aria-hidden="true"
+                        style={{
+                          order: dropSlotOrder,
+                          width: Math.max(24, Math.round(draggedTabWidth)),
+                        }}
+                      />
+                    )}
                     <button
                       type="button"
                       className="category-add-btn"
@@ -1386,6 +1554,7 @@ export function EnemyDock({
                           onDragEnter={allowCategoryDrop}
                           onDragOver={(event) => {
                             allowCategoryDrop(event);
+                            setCategoryPreview(null);
                             setSplitDropTarget((previous) =>
                               previous && previous.paneId === pane.id && previous.side === side
                                 ? previous

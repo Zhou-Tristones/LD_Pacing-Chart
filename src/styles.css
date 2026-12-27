@@ -5697,8 +5697,31 @@ html {
   min-width: 0;
 }
 
+/* Active tab: the wrapper owns the tab surface so the delete control can sit
+   inline at the trailing end of the tab content (Edge-style). */
 .category-tab-item.has-delete {
-  margin-right: 3px;
+  height: 21px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+}
+
+.category-tab-item.has-delete > .category-tab,
+.category-tab-item.has-delete > .category-tab:hover,
+.category-tab-item.has-delete > .category-tab.is-active {
+  height: 19px;
+  padding: 0 2px 0 6px;
+  border: 0;
+  border-radius: 3px 0 0 3px;
+  background: transparent;
+  color: var(--ink);
+  box-shadow: none;
+  line-height: 19px;
+}
+
+.category-tab-item.has-delete > .category-tab:focus-visible {
+  outline-offset: 1px;
+  border-radius: 3px;
 }
 
 .category-tab {
@@ -5824,14 +5847,12 @@ html {
 }
 
 .category-tab-delete {
-  position: absolute;
-  top: -3px;
-  right: -3px;
-  z-index: 2;
   display: inline-grid;
   place-items: center;
-  width: 10px;
-  height: 10px;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin: 0 3px 0 2px;
   padding: 0;
   border: 1px solid var(--danger-border-strong);
   border-radius: 50%;
@@ -5848,9 +5869,88 @@ html {
   pointer-events: none;
 }
 
+/* While a category name is being edited the delete control is not rendered,
+   but its slot is reserved so committing the name never shifts the "+" button
+   out from under the pointer. */
+.category-tab-delete-spacer {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin: 0 3px 0 2px;
+  pointer-events: none;
+}
+
 .category-tab-delete:hover {
   border-color: var(--danger);
   background: color-mix(in srgb, var(--danger) 16%, var(--danger-soft));
+}
+
+/* Category drag: the "+" stays at the end, and preview slots/placeholders show
+   where the dragged tab will land without reordering the real DOM. */
+.category-tabs > .category-add-btn {
+  order: 1000;
+}
+
+.category-tab-item.is-drag-placeholder.has-delete {
+  border: 1px dashed color-mix(in srgb, var(--accent) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.category-tab-item.is-drag-placeholder.has-delete > .category-tab,
+.category-tab-item.is-drag-placeholder.has-delete > .category-tab:hover,
+.category-tab-item.is-drag-placeholder.has-delete > .category-tab.is-active {
+  border: 0;
+  background: transparent;
+  color: transparent;
+}
+
+.category-tab-item.is-drag-placeholder.has-delete > .category-tab-delete {
+  visibility: hidden;
+}
+
+.category-tab-item.is-drag-placeholder:not(.has-delete) > .category-tab {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: transparent;
+  box-shadow: none;
+}
+
+.category-tab-item.is-drag-leaving {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.category-tab-drop-placeholder {
+  display: inline-block;
+  flex: 0 0 auto;
+  height: 21px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 60%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  pointer-events: none;
+  animation: category-drop-slot-in 150ms ease-out;
+}
+
+@keyframes category-drop-slot-in {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .category-tab-drop-placeholder {
+    animation: none;
+  }
 }
 
 .preset-add-form {
