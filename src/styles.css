@@ -5804,7 +5804,7 @@ html {
   min-width: 44px;
   max-width: 180px;
   padding: 0 6px;
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--ink) 24%, var(--line));
   background: var(--panel);
   color: var(--ink);
   font-size: 10.5px;
@@ -5813,13 +5813,20 @@ html {
   cursor: text;
   user-select: text;
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: none;
 }
 
 .category-tab-input:hover {
   color: var(--ink);
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--ink) 24%, var(--line));
   background: var(--panel);
+}
+
+.category-tab-input:focus,
+.category-tab-input:focus-visible {
+  border-color: color-mix(in srgb, var(--ink) 24%, var(--line));
+  outline: none;
+  box-shadow: none;
 }
 
 .category-add-btn,
