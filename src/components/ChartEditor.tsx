@@ -3,6 +3,8 @@ import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent }
 import { clamp, formatTime } from '../format';
 import {
   COLORS,
+  ENEMY_CARD_PAD_Y,
+  ENEMY_CARD_ROW_HEIGHT,
   FONT_FAMILY,
   computeLayout,
   envTimeToX,
@@ -21,6 +23,7 @@ import {
   createPendingBeatByDrag,
   extendDurationWithPendingBeat,
   moveBeatBoundary,
+  moveEnemyTagTo,
   moveEnvBoundary,
   moveLockedBeat,
   moveTensionPoint,
@@ -31,7 +34,7 @@ import {
 import { isPointLocked, isTimeInLockedBeat } from '../ownership';
 import { snapEnabledForDrag } from '../snapLock';
 import type { EditControls, Notify, Project, Selection, TensionPoint } from '../types';
-import { ChartVisuals } from './ChartVisuals';
+import { ChartVisuals, enemyCardLayouts, type EnemyCardLayout } from './ChartVisuals';
 import type { ChartTone } from '../chartTone';
 import { translate, type Language } from '../i18n';
 import {
@@ -82,7 +85,17 @@ type DragState =
       pointerId: number;
       anchorTimeMs: number;
     }
-  | { kind: 'point'; pointId: string; base: Project; pointerId: number };
+  | { kind: 'point'; pointId: string; base: Project; pointerId: number }
+  | {
+      kind: 'enemy-row';
+      beatId: string;
+      tagId: string;
+      base: Project;
+      pointerId: number;
+      /** SVG y of the card's top edge; row bands are fixed while the order changes live. */
+      cardTop: number;
+      rowCount: number;
+    };
 
 interface Tip {
   x: number;
@@ -169,6 +182,28 @@ function hitEnvBoundaryAt(x: number, y: number, project: Project, layout: Layout
 }
 
 /**
+ * Hit-test the enemy cards below the Beats. Any point inside a card selects that card's
+ * Beat; points on a row return its index so the row can be dragged to reorder enemies.
+ */
+function hitEnemyCardAt(
+  x: number,
+  y: number,
+  cards: EnemyCardLayout[],
+): { card: EnemyCardLayout; rowIndex: number | null } | null {
+  for (const card of cards) {
+    if (x < card.x || x > card.x + card.width || y < card.y || y > card.y + card.height) continue;
+    const rowsTop = card.y + ENEMY_CARD_PAD_Y;
+    const rowsBottom = rowsTop + card.rows.length * ENEMY_CARD_ROW_HEIGHT;
+    const rowIndex =
+      y >= rowsTop && y < rowsBottom
+        ? Math.min(card.rows.length - 1, Math.floor((y - rowsTop) / ENEMY_CARD_ROW_HEIGHT))
+        : null;
+    return { card, rowIndex };
+  }
+  return null;
+}
+
+/**
  * Hover probes include the outer edges of a band (0 and the total duration) as well as
  * the internal separators, so every visible interval boundary can report its time.
  * Internal Beat separators edit adjacent Beats; the outer Beat end extends the level.
@@ -222,6 +257,7 @@ export function ChartEditor({
 }: ChartEditorProps) {
   const t = (key: string, vars?: Record<string, string | number>) => translate(language, key, vars);
   const layout = useMemo(() => computeLayout(project), [project]);
+  const enemyCards = useMemo(() => enemyCardLayouts(project, layout), [project, layout]);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -398,7 +434,31 @@ export function ChartEditor({
       }
     }
 
-    // Beat body or enemy card area selects the beat under the pointer.
+    // Enemy cards below the Beats: click selects the card's Beat, dragging a row reorders enemies.
+    const cardHit = hitEnemyCardAt(p.x, p.y, enemyCards);
+    if (cardHit) {
+      const beat = cardHit.card.beat;
+      onSelect({ type: 'beat', id: beat.id });
+      if (cardHit.rowIndex !== null && !beat.locked && cardHit.card.rows.length > 1) {
+        const row = cardHit.card.rows[cardHit.rowIndex];
+        beginDrag(
+          {
+            kind: 'enemy-row',
+            beatId: beat.id,
+            tagId: row.enemy.id,
+            base: project,
+            pointerId: e.pointerId,
+            cardTop: cardHit.card.y,
+            rowCount: cardHit.card.rows.length,
+          },
+          e,
+        );
+        e.preventDefault();
+      }
+      return;
+    }
+
+    // Beat body selects the beat under the pointer.
     if (
       p.x >= layout.plotLeft - 4 &&
       p.x <= layout.plotRight + 4 &&
@@ -469,6 +529,20 @@ export function ChartEditor({
     if (!p) return;
     const { base } = drag;
     const snapping = snapEnabledForDrag(snapLocked, e.altKey);
+
+    if (drag.kind === 'enemy-row') {
+      const baseBeat = base.beats.find((b) => b.id === drag.beatId);
+      const tag = baseBeat?.enemies.find((e) => e.id === drag.tagId);
+      if (!baseBeat || !tag) return;
+      const targetIndex = clamp(
+        Math.floor((p.y - (drag.cardTop + ENEMY_CARD_PAD_Y)) / ENEMY_CARD_ROW_HEIGHT),
+        0,
+        drag.rowCount - 1,
+      );
+      edit.live(moveEnemyTagTo(base, drag.beatId, drag.tagId, targetIndex));
+      setTip({ x: p.x, y: p.y, text: `${tag.name} · ${targetIndex + 1}/${drag.rowCount}` });
+      return;
+    }
 
     if (drag.kind === 'pending-create') {
       const raw = xToTime(p.x, layout, base.durationMs);
@@ -771,6 +845,39 @@ export function ChartEditor({
     >
       <ChartVisuals project={project} layout={layout} idPrefix="chart" tone={tone} language={language} />
 
+      {/* Enemy row drag handles (editor-only, never exported): hover tint + grab cursor per row */}
+      <g data-layer="enemy-row-handles">
+        {enemyCards.map((card) =>
+          card.rows.map((row, rowIndex) => {
+            const beat = card.beat;
+            const draggable = !beat.locked && card.rows.length > 1;
+            const active = drag?.kind === 'enemy-row' && drag.beatId === beat.id && drag.tagId === row.enemy.id;
+            const top = card.y + ENEMY_CARD_PAD_Y + rowIndex * ENEMY_CARD_ROW_HEIGHT;
+            return (
+              <rect
+                key={`enemy-row-handle-${beat.id}-${row.enemy.id}`}
+                className={`enemy-row-handle${draggable ? ' is-draggable' : ''}${beat.locked ? ' is-locked' : ''}${active ? ' is-active' : ''}`}
+                data-enemy-row-handle={beat.id}
+                data-enemy-row-id={row.enemy.id}
+                data-draggable={draggable ? 'true' : 'false'}
+                x={card.x + 2}
+                y={top + 1}
+                width={Math.max(0, card.width - 4)}
+                height={ENEMY_CARD_ROW_HEIGHT - 2}
+                rx={4}
+                fill="transparent"
+              >
+                {draggable ? (
+                  <title>{t('拖动调整敌人顺序')}</title>
+                ) : beat.locked ? (
+                  <title>{t('锁定区间不可调整敌人顺序')}</title>
+                ) : null}
+              </rect>
+            );
+          }),
+        )}
+      </g>
+
       {/* Boundary hit zones */}
       <g data-layer="hit-zones">
         {project.beats
@@ -912,7 +1019,7 @@ export function ChartEditor({
               strokeWidth={1.5}
               strokeDasharray="5 4"
             />
-          ) : (
+          ) : drag.kind === 'enemy-row' ? null : (
             <>
               <line
                 x1={tip.x}

@@ -224,10 +224,6 @@ const EN: Record<string, string> = {
   '持续时间过长：下一待定区间最短为 0 秒': 'Duration too long: the next pending range needs at least 0 seconds',
   '持续时间过长：下一区间至少需要保留 0.25 秒': 'Duration too long: the next range must keep at least 0.25 seconds',
   '修改持续时间失败': 'Failed to change duration',
-  '请输入敌人标签名称': 'Enter an enemy tag name',
-  '同一区间内已存在同名敌人标签': 'An enemy tag with this name already exists in this range',
-  '敌人标签名称不能为空': 'Enemy tag name cannot be empty',
-  '数量必须是大于 0 的整数': 'Quantity must be a positive integer',
   '区间属性': 'Beat properties',
   '解锁区间': 'Unlock Beat',
   '锁定区间': 'Lock Beat',
@@ -268,18 +264,6 @@ const EN: Record<string, string> = {
     'Pending ranges use a hatch placeholder. You can fill in time and notes to record ideas first; assign Traversal, Combat, or Custom in Type when ready.',
   '填充颜色': 'Fill color',
   '切换类型会恢复该类型的默认颜色。': 'Switching type restores that type\'s default color.',
-  '敌人标签': 'Enemy tags',
-  '还没有敌人标签。点击预设或输入自定义名称添加。': 'No enemy tags yet. Click a preset or type a custom name to add one.',
-  '还没有敌人标签。可在画布下方的「添加敌人」面板中选择预设或输入自定义名称。':
-    'No enemy tags yet. Use the Add enemy panel below the canvas to pick a preset or type a custom name.',
-  '敌人标签名称 {name}': 'Enemy tag name {name}',
-  '{name} 的数量，留空表示 1': '{name} quantity (blank means 1)',
-  '上移 {name}': 'Move {name} up',
-  '下移 {name}': 'Move {name} down',
-  '移除 {name}': 'Remove {name}',
-  '上移': 'Move up',
-  '下移': 'Move down',
-  '移除': 'Remove',
   '添加敌人': 'Add enemy',
   '未选中 Beat': 'No Beat selected',
   '请先选择一个可添加敌人的 Beat。': 'Select a Beat where enemies can be added first.',
@@ -299,7 +283,6 @@ const EN: Record<string, string> = {
   '删除预设 {name}': 'Delete preset {name}',
   '从预设库删除 {name}': 'Remove {name} from the preset library',
   '自定义标签…': 'Custom tag…',
-  '自定义敌人标签名称': 'Custom enemy tag name',
   '添加': 'Add',
   '每个战斗 Beat 下方会显示一张敌人卡片：左列名称、右列数量（统一为 ×N，数量为 1 时也显示 ×1）。自定义添加的敌人会收入预设库，预设右上角的 × 只删除预设。':
     'Each combat Beat shows an enemy card below it: names on the left, counts on the right (always ×N, including ×1). Custom enemies are collected in the preset library; the × on a preset only deletes the preset.',
@@ -756,6 +739,8 @@ const EN: Record<string, string> = {
   "确定要删除类别「{name}」吗？该类别下的预设会移入「未分类」，所有 Beat 中的敌人不会改变。":
     "Delete category “{name}”? Presets in it will move to Uncategorized. Enemies already added to Beats are unchanged.",
   "关闭": "Close",
+  "拖动调整敌人顺序": "Drag to reorder enemies",
+  "锁定区间不可调整敌人顺序": "Locked range: enemy order cannot be changed",
 };
 
 export function translate(language: Language, key: string, vars?: TranslationVars): string {

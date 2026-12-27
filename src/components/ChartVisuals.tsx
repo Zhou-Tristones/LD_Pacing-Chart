@@ -118,12 +118,12 @@ function placeBeatLabel(beat: Beat, widthPx: number, heightPx: number): LabelPla
   return { orientation, fontSize };
 }
 
-interface EnemyCardRow {
+export interface EnemyCardRow {
   enemy: EnemyTag;
   countText: string;
 }
 
-interface EnemyCardLayout {
+export interface EnemyCardLayout {
   beat: Beat;
   rows: EnemyCardRow[];
   x: number;
@@ -215,6 +215,17 @@ function layoutEnemyCards(
 }
 
 /**
+ * Enemy card geometry keyed off the current project, shared by the artwork and the
+ * editor's pointer hit-testing so drag targets always match what is drawn.
+ */
+export function enemyCardLayouts(project: Project, layout: Layout): EnemyCardLayout[] {
+  const beatWidths = project.beats.map(
+    (b) => timeToX(b.endMs, layout, project.durationMs) - timeToX(b.startMs, layout, project.durationMs),
+  );
+  return layoutEnemyCards(project, layout, beatWidths, project.durationMs);
+}
+
+/**
  * Pure, non-interactive chart artwork. Shared by the editor and the SVG/PNG exporters,
  * so the exported chart is always exactly what is on screen (minus selection overlays).
  */
@@ -235,7 +246,7 @@ export function ChartVisuals({
   const envWidths = project.environments.map(
     (e) => envTimeToX(e.endMs, layout, durationMs) - envTimeToX(e.startMs, layout, durationMs),
   );
-  const enemyCards = layoutEnemyCards(project, layout, beatWidths, durationMs);
+  const enemyCards = enemyCardLayouts(project, layout);
   const envBoundaryTimes = environmentBoundaryTimes(project.environments);
 
   const beatCountText = `${project.beats.length} BEATS`;
