@@ -7,6 +7,9 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
 import { ChartEditor } from './components/ChartEditor';
@@ -74,7 +77,61 @@ import type {
 } from './types';
 
 const AUTOSAVE_KEY = 'pacing-chart:v1:autosave';
+const PANEL_WIDTHS_KEY = 'pacing-chart:v1:panel-widths';
 const MAX_HISTORY = 100;
+const SPLITTER_WIDTH = 6;
+const MIN_OUTLINER_WIDTH = 200;
+const MAX_OUTLINER_WIDTH = 420;
+const MIN_INSPECTOR_WIDTH = 280;
+const MAX_INSPECTOR_WIDTH = 520;
+const MIN_CENTER_WIDTH = 360;
+
+interface PanelWidths {
+  left: number;
+  right: number;
+}
+
+function defaultPanelWidths(viewport = typeof window === 'undefined' ? 1600 : window.innerWidth): PanelWidths {
+  return viewport <= 1320 ? { left: 226, right: 360 } : { left: 252, right: 392 };
+}
+
+function clampPanelWidths(raw: PanelWidths, viewport: number): PanelWidths {
+  let left = clamp(Math.round(raw.left), MIN_OUTLINER_WIDTH, MAX_OUTLINER_WIDTH);
+  let right = clamp(Math.round(raw.right), MIN_INSPECTOR_WIDTH, MAX_INSPECTOR_WIDTH);
+  const maxSum = Math.max(
+    MIN_OUTLINER_WIDTH + MIN_INSPECTOR_WIDTH,
+    viewport - SPLITTER_WIDTH * 2 - MIN_CENTER_WIDTH,
+  );
+  if (left + right > maxSum) {
+    const excess = left + right - maxSum;
+    const shrinkLeft = Math.min(excess, left - MIN_OUTLINER_WIDTH);
+    left -= shrinkLeft;
+    right = Math.max(MIN_INSPECTOR_WIDTH, right - (excess - shrinkLeft));
+  }
+  return { left, right };
+}
+
+function loadPanelWidths(): PanelWidths {
+  const defaults = defaultPanelWidths();
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const raw = window.localStorage.getItem(PANEL_WIDTHS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PanelWidths>;
+      if (
+        typeof parsed.left === 'number' &&
+        Number.isFinite(parsed.left) &&
+        typeof parsed.right === 'number' &&
+        Number.isFinite(parsed.right)
+      ) {
+        return clampPanelWidths({ left: parsed.left, right: parsed.right }, window.innerWidth);
+      }
+    }
+  } catch {
+    // Ignore invalid preference and use responsive defaults.
+  }
+  return defaults;
+}
 
 interface History {
   past: Project[];
@@ -297,6 +354,14 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
   const [zoomLocked, setZoomLocked] = useState(false);
   const zoomLockedRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [panelWidths, setPanelWidths] = useState<PanelWidths>(() => loadPanelWidths());
+  const workspaceRef = useRef<HTMLElement | null>(null);
+  const panelDragRef = useRef<{
+    side: 'left' | 'right';
+    startX: number;
+    start: PanelWidths;
+    width: number;
+  } | null>(null);
   const zoomAnchorRef = useRef<{
     relX: number;
     relY: number;
@@ -311,6 +376,84 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     zoomRef.current = next;
     setZoom(next);
   }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PANEL_WIDTHS_KEY, JSON.stringify(panelWidths));
+    } catch {
+      // Panel widths are a local UI preference; persistence is best effort.
+    }
+  }, [panelWidths]);
+
+  useEffect(() => {
+    function onResize() {
+      setPanelWidths((previous) => {
+        const next = clampPanelWidths(previous, window.innerWidth);
+        return next.left === previous.left && next.right === previous.right ? previous : next;
+      });
+    }
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  function startPanelResize(event: ReactPointerEvent<HTMLDivElement>, side: 'left' | 'right') {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    panelDragRef.current = {
+      side,
+      startX: event.clientX,
+      start: { ...panelWidths },
+      width: workspaceRef.current?.getBoundingClientRect().width ?? window.innerWidth,
+    };
+  }
+
+  function movePanelResize(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = panelDragRef.current;
+    if (!drag) return;
+    const delta = event.clientX - drag.startX;
+    const next =
+      drag.side === 'left'
+        ? clampPanelWidths({ left: drag.start.left + delta, right: drag.start.right }, drag.width)
+        : clampPanelWidths({ left: drag.start.left, right: drag.start.right - delta }, drag.width);
+    setPanelWidths((previous) =>
+      previous.left === next.left && previous.right === next.right ? previous : next,
+    );
+  }
+
+  function endPanelResize(event: ReactPointerEvent<HTMLDivElement>) {
+    panelDragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function resetPanelWidths() {
+    setPanelWidths(clampPanelWidths(defaultPanelWidths(), window.innerWidth));
+  }
+
+  function nudgePanelWidths(side: 'left' | 'right', delta: number) {
+    setPanelWidths((previous) => {
+      const raw =
+        side === 'left'
+          ? { left: previous.left + delta, right: previous.right }
+          : { left: previous.left, right: previous.right + delta };
+      return clampPanelWidths(raw, window.innerWidth);
+    });
+  }
+
+  function onPanelSplitterKey(event: ReactKeyboardEvent<HTMLDivElement>, side: 'left' | 'right') {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      nudgePanelWidths(side, side === 'left' ? -16 : 16);
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      nudgePanelWidths(side, side === 'left' ? 16 : -16);
+    } else if (event.key === 'Home' || event.key === 'Enter') {
+      event.preventDefault();
+      resetPanelWidths();
+    }
+  }
 
   // Keep the point under the cursor stationary while wheel-zooming.
   useLayoutEffect(() => {
@@ -1580,8 +1723,33 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
         />
       </header>
 
-      <main className="workspace">
+      <main
+        className="workspace"
+        ref={workspaceRef}
+        style={
+          {
+            '--outliner-width': `${panelWidths.left}px`,
+            '--inspector-width': `${panelWidths.right}px`,
+          } as CSSProperties
+        }
+      >
         <Outliner project={present} selection={selection} onSelect={select} language={language} />
+
+        <div
+          className="workspace-splitter"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('调整关卡大纲宽度')}
+          title={t('拖动调整宽度，双击重置')}
+          tabIndex={0}
+          data-splitter="left"
+          onPointerDown={(event) => startPanelResize(event, 'left')}
+          onPointerMove={movePanelResize}
+          onPointerUp={endPanelResize}
+          onPointerCancel={endPanelResize}
+          onDoubleClick={resetPanelWidths}
+          onKeyDown={(event) => onPanelSplitterKey(event, 'left')}
+        />
 
         <section className="stage" aria-label={t('图表编辑区')}>
           <div className="stage-bar">
@@ -1670,6 +1838,22 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
           </div>
           <EnemyDock project={present} selection={selection} onEdit={applyImmediate} notify={notify} />
         </section>
+
+        <div
+          className="workspace-splitter"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('调整属性面板宽度')}
+          title={t('拖动调整宽度，双击重置')}
+          tabIndex={0}
+          data-splitter="right"
+          onPointerDown={(event) => startPanelResize(event, 'right')}
+          onPointerMove={movePanelResize}
+          onPointerUp={endPanelResize}
+          onPointerCancel={endPanelResize}
+          onDoubleClick={resetPanelWidths}
+          onKeyDown={(event) => onPanelSplitterKey(event, 'right')}
+        />
 
         <Inspector
           project={present}
