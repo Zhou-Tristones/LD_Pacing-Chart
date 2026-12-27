@@ -5919,38 +5919,71 @@ html {
   color: #fff;
 }
 
-.dock-edge-drop {
+.enemy-pane-body {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dock-split-zones {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  inset: 0;
   z-index: 4;
   display: flex;
+  align-items: stretch;
+  pointer-events: none;
+}
+
+.dock-split-zone {
+  position: relative;
+  display: flex;
+  flex: 1 1 50%;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  background: color-mix(in srgb, var(--accent) 28%, transparent);
-  border: 1px dashed var(--accent);
-  color: var(--ink);
+  min-width: 0;
+  padding: 2px 6px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 52%, transparent);
+  border-radius: 5px;
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 7px,
+    color-mix(in srgb, var(--accent) 10%, transparent) 7px 9px
+  );
+  color: color-mix(in srgb, var(--accent) 70%, var(--ink));
+  pointer-events: auto;
+  transition: border-color 0.12s ease, color 0.12s ease;
+}
+
+.dock-split-zone + .dock-split-zone {
+  margin-left: -1px;
+}
+
+.dock-split-zone.is-over {
+  z-index: 1;
+  border-style: solid;
+  border-color: var(--accent);
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 5px,
+    color-mix(in srgb, var(--accent) 26%, transparent) 5px 8px
+  );
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.dock-split-label {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
   font-size: 9px;
   font-weight: 700;
-  pointer-events: auto;
-}
-
-.dock-edge-drop span {
-  writing-mode: vertical-rl;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
   white-space: nowrap;
-}
-
-.dock-edge-drop.is-left {
-  left: 0;
-  border-left: 0;
-  border-radius: 0 4px 4px 0;
-}
-
-.dock-edge-drop.is-right {
-  right: 0;
-  border-right: 0;
-  border-radius: 4px 0 0 4px;
+  pointer-events: none;
 }
 
 @container (max-width: 560px) {

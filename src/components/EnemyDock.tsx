@@ -193,6 +193,10 @@ export function EnemyDock({
   }, [layout]);
 
   const [draggingCategory, setDraggingCategory] = useState<string | null>(null);
+  const [splitDropTarget, setSplitDropTarget] = useState<{
+    paneId: string;
+    side: DockSide;
+  } | null>(null);
   const [draggingPreset, setDraggingPreset] = useState<string | null>(null);
   const draggingPresetRef = useRef<string | null>(null);
   const [presetDropTarget, setPresetDropTarget] = useState<{
@@ -660,6 +664,7 @@ export function EnemyDock({
       moveCategoryTab(previous, project.enemyCategories, tabId, paneId, index),
     );
     setDraggingCategory(null);
+    setSplitDropTarget(null);
   }
 
   function splitCategoryTo(tabId: string, paneId: string, side: DockSide) {
@@ -667,12 +672,14 @@ export function EnemyDock({
     lastTouchedPaneRef.current = paneId;
     setLayout((previous) => splitCategoryTab(previous, project.enemyCategories, tabId, paneId, side));
     setDraggingCategory(null);
+    setSplitDropTarget(null);
   }
 
   function startCategoryDrag(event: ReactDragEvent, categoryId: string) {
     event.dataTransfer.setData(CATEGORY_MIME, categoryId);
     event.dataTransfer.effectAllowed = 'move';
     setDraggingCategory(categoryId);
+    setSplitDropTarget(null);
   }
 
   function startPresetDrag(event: ReactDragEvent, name: string) {
@@ -926,6 +933,14 @@ export function EnemyDock({
           const presets = project.enemyPresets.filter(
             (name) => (project.enemyPresetCategories[name] ?? null) === pane.active,
           );
+          const draggingOwnOnlyTab =
+            draggingCategory !== null &&
+            pane.tabs.length === 1 &&
+            pane.tabs[0] === draggingCategory;
+          const showSplitZones =
+            draggingCategory !== null &&
+            layout.panes.length < MAX_DOCK_PANES &&
+            !draggingOwnOnlyTab;
           return (
             <div
               key={pane.id}
@@ -1025,7 +1040,10 @@ export function EnemyDock({
                             onDragStart={(event) => {
                               if (tab !== null) startCategoryDrag(event, tab);
                             }}
-                            onDragEnd={() => setDraggingCategory(null)}
+                            onDragEnd={() => {
+                              setDraggingCategory(null);
+                              setSplitDropTarget(null);
+                            }}
                             onClick={() => updatePane(pane.id, { active: tab })}
                             onDragOver={(event) => {
                               allowCategoryDrop(event);
@@ -1101,6 +1119,7 @@ export function EnemyDock({
                   </div>
                 </div>
 
+                <div className="enemy-pane-body">
                 <div
                   className="enemy-pane-content"
                   role="tabpanel"
@@ -1350,38 +1369,52 @@ export function EnemyDock({
                   </div>
                 </div>
 
-                {draggingCategory && layout.panes.length < MAX_DOCK_PANES && (
-                  <>
-                    <div
-                      className="dock-edge-drop is-left"
-                      data-dock-edge="left"
-                      aria-hidden="true"
-                      onDragOver={allowCategoryDrop}
-                      onDrop={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        const tabId = readDraggedCategory(event);
-                        if (tabId) splitCategoryTo(tabId, pane.id, 'left');
-                      }}
-                    >
-                      <span>{tr('左侧分屏')}</span>
-                    </div>
-                    <div
-                      className="dock-edge-drop is-right"
-                      data-dock-edge="right"
-                      aria-hidden="true"
-                      onDragOver={allowCategoryDrop}
-                      onDrop={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        const tabId = readDraggedCategory(event);
-                        if (tabId) splitCategoryTo(tabId, pane.id, 'right');
-                      }}
-                    >
-                      <span>{tr('右侧分屏')}</span>
-                    </div>
-                  </>
+                {showSplitZones && (
+                  <div
+                    className="dock-split-zones"
+                    data-dock-split-pane={pane.id}
+                    aria-hidden="true"
+                  >
+                    {(['left', 'right'] as const).map((side) => {
+                      const isOver =
+                        splitDropTarget?.paneId === pane.id && splitDropTarget.side === side;
+                      return (
+                        <div
+                          key={side}
+                          className={`dock-split-zone is-${side}${isOver ? ' is-over' : ''}`}
+                          data-dock-split-side={side}
+                          onDragEnter={allowCategoryDrop}
+                          onDragOver={(event) => {
+                            allowCategoryDrop(event);
+                            setSplitDropTarget((previous) =>
+                              previous && previous.paneId === pane.id && previous.side === side
+                                ? previous
+                                : { paneId: pane.id, side },
+                            );
+                          }}
+                          onDragLeave={() => {
+                            setSplitDropTarget((previous) =>
+                              previous && previous.paneId === pane.id && previous.side === side
+                                ? null
+                                : previous,
+                            );
+                          }}
+                          onDrop={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            const tabId = readDraggedCategory(event);
+                            if (tabId) splitCategoryTo(tabId, pane.id, side);
+                          }}
+                        >
+                          <span className="dock-split-label">
+                            {tr(side === 'left' ? '左侧分屏' : '右侧分屏')}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
+                </div>
               </div>
             </div>
           );
