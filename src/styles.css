@@ -6223,16 +6223,6 @@ html {
   color: var(--accent);
 }
 
-.preset-note-dot {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-
 .preset-card-controls {
   display: flex;
   align-items: center;
