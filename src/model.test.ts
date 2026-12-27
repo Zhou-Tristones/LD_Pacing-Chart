@@ -29,6 +29,7 @@ import {
   removeTensionPoint,
   renameEnemyCategory,
   renameEnemyPreset,
+  reorderEnemyPreset,
   setBeatLocked,
   setDuration,
   setEnemyPresetNote,
@@ -918,6 +919,36 @@ describe('enemy preset library', () => {
     expect(setEnemyPresetNote(p, 'MISSING', 'x')).toBe(p);
     const long = setEnemyPresetNote(p, 'MELEE', 'a'.repeat(520));
     expect(long.enemyPresetNotes.MELEE).toHaveLength(500);
+  });
+
+  it('reorders presets before or after another preset and carries notes and tags along', () => {
+    const p = makeSampleProject();
+    expect(p.enemyPresets).toEqual(['MELEE', 'RANGE', 'MID-BOSS', 'SNIPER', 'BOSS']);
+    const withNote = setEnemyPresetNote(p, 'BOSS', '最终决战');
+    const before = reorderEnemyPreset(withNote, 'boss', 'MELEE', 'before');
+    expect(before.enemyPresets).toEqual(['BOSS', 'MELEE', 'RANGE', 'MID-BOSS', 'SNIPER']);
+    expect(before.enemyPresetNotes).toEqual({ BOSS: '最终决战' });
+    expect(before.beats).toEqual(withNote.beats);
+    const after = reorderEnemyPreset(before, 'MELEE', 'RANGE', 'after');
+    expect(after.enemyPresets).toEqual(['BOSS', 'RANGE', 'MELEE', 'MID-BOSS', 'SNIPER']);
+    expect(after.enemyPresetCategories).toEqual({});
+    expect(reorderEnemyPreset(withNote, 'BOSS', 'MELEE', 'before')).not.toBe(withNote);
+    expect(reorderEnemyPreset(withNote, 'BOSS', 'BOSS', 'before')).toBe(withNote);
+    expect(reorderEnemyPreset(withNote, 'MISSING', 'BOSS', 'before')).toBe(withNote);
+    expect(reorderEnemyPreset(withNote, 'BOSS', 'MISSING', 'after')).toBe(withNote);
+    expect(reorderEnemyPreset(withNote, 'MELEE', 'RANGE', 'before')).toBe(withNote);
+  });
+
+  it('moving a preset onto a card in another category also assigns that category', () => {
+    const base = addEnemyCategory(makeSampleProject(), 'Boss', 'cat-boss');
+    const added = addEnemyPreset(base, 'DRAGON', 'cat-boss');
+    const movedIn = reorderEnemyPreset(added, 'MELEE', 'DRAGON', 'after');
+    expect(movedIn.enemyPresets).toEqual(['RANGE', 'MID-BOSS', 'SNIPER', 'BOSS', 'DRAGON', 'MELEE']);
+    expect(movedIn.enemyPresetCategories).toEqual({ DRAGON: 'cat-boss', MELEE: 'cat-boss' });
+    expect(movedIn.beats).toEqual(added.beats);
+    const movedOut = reorderEnemyPreset(movedIn, 'DRAGON', 'RANGE', 'before');
+    expect(movedOut.enemyPresets).toEqual(['DRAGON', 'RANGE', 'MID-BOSS', 'SNIPER', 'BOSS', 'MELEE']);
+    expect(movedOut.enemyPresetCategories).toEqual({ MELEE: 'cat-boss' });
   });
 });
 

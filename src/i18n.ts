@@ -749,6 +749,7 @@ const EN: Record<string, string> = {
   "添加一个 {name}": "Add one {name}",
   "预设敌人备注": "Preset enemy note",
   "可选：用途、战斗行为、设计备注…": "Optional: purpose, combat behavior, design notes…",
+  "拖动调整 {name} 的顺序": "Drag to reorder {name}",
 };
 
 export function translate(language: Language, key: string, vars?: TranslationVars): string {

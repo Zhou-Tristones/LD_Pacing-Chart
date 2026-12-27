@@ -6081,6 +6081,7 @@ html {
 }
 
 .preset-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -6089,7 +6090,7 @@ html {
   border: 1px solid color-mix(in srgb, var(--ink) 10%, var(--line));
   border-radius: 5px;
   background: color-mix(in srgb, var(--panel) 72%, transparent);
-  cursor: grab;
+  cursor: default;
 }
 
 .preset-card.is-editing {
@@ -6105,6 +6106,29 @@ html {
   cursor: default;
 }
 
+.preset-card.is-dragging {
+  opacity: 0.45;
+}
+
+.preset-drop-indicator {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.preset-drop-indicator.is-before {
+  left: -4px;
+}
+
+.preset-drop-indicator.is-after {
+  right: -4px;
+}
+
 .preset-card-head {
   display: flex;
   align-items: center;
@@ -6114,12 +6138,36 @@ html {
 }
 
 .preset-drag-grip {
+  display: inline-grid;
   flex: 0 0 auto;
+  place-items: center;
+  width: 14px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
   font-size: 10px;
   line-height: 1;
   letter-spacing: -2px;
   color: var(--faint);
+  font-family: inherit;
+  cursor: grab;
   user-select: none;
+}
+
+.preset-drag-grip:hover {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--muted);
+}
+
+.preset-drag-grip:active {
+  cursor: grabbing;
+}
+
+.preset-drag-grip:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .preset-name {
