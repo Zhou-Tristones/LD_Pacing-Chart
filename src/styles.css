@@ -5767,16 +5767,16 @@ html {
   display: inline-grid;
   place-items: center;
   flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
+  width: 16px;
+  height: 16px;
   padding: 0;
-  border: 1px solid #2ea44f;
-  border-radius: 50%;
-  background: color-mix(in srgb, #2ea44f 16%, var(--panel));
-  color: #1a7f37;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: color-mix(in srgb, var(--ink) 55%, transparent);
   font: inherit;
-  font-size: 16px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 500;
   line-height: 1;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease, transform 0.12s ease;
@@ -5784,20 +5784,18 @@ html {
 
 :root[data-theme='dark'] .category-add-btn,
 :root[data-theme='dark'] .enemy-add-preset-btn {
-  color: #56d364;
-  background: color-mix(in srgb, #2ea44f 22%, var(--panel));
+  color: color-mix(in srgb, var(--ink) 62%, transparent);
 }
 
 .category-add-btn:hover,
 .enemy-add-preset-btn:hover {
-  background: #2ea44f;
-  color: #fff;
-  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
 }
 
 .category-add-btn {
   align-self: center;
-  margin-left: 2px;
+  margin-left: 0;
 }
 
 .category-actions {
