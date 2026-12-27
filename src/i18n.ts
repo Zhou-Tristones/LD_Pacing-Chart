@@ -281,6 +281,19 @@ const EN: Record<string, string> = {
   '下移': 'Move down',
   '移除': 'Remove',
   '添加敌人': 'Add enemy',
+  '未选中 Beat': 'No Beat selected',
+  'BEAT {index} · {kind}（不可添加）': 'BEAT {index} · {kind} (cannot add)',
+  '请先选择一个可添加敌人的 Beat。': 'Select a Beat where enemies can be added first.',
+  '待定区间不能添加敌人，请先选择一个已确定类型的 Beat；预设库仍可维护。':
+    'Enemies cannot be added to an undecided range. Select a determined Beat first; the preset library can still be maintained.',
+  '当前 Beat 已锁定，不能添加敌人；预设库仍可维护。':
+    'The current Beat is locked and cannot receive enemies; the preset library can still be maintained.',
+  '已加入预设库，请选择可添加敌人的 Beat 后点击预设添加。':
+    'Added to the preset library. Select a Beat where enemies can be added, then click the preset to add it.',
+  '预设库为空；可在右侧输入名称添加第一个预设。':
+    'The preset library is empty. Enter a name on the right to add the first preset.',
+  '点击预设或输入自定义名称：当前 Beat 没有该敌人时添加 ×1，再次点击或添加会把数量 +1；预设右上角的 × 只删除预设库条目。':
+    'Click a preset or enter a custom name: an enemy missing from this Beat is added as ×1, and clicking or adding it again increases the count by 1. The × on a preset only removes it from the preset library.',
   '预设库为空，添加敌人时会自动收集到这里。': 'The preset library is empty; enemies you add are collected here.',
   '已添加': 'Added',
   '添加 {name}': 'Add {name}',

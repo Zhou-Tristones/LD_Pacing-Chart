@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addEnemyPreset,
+  addOrIncrementEnemyTag,
   addEnemyTag,
   addTensionPoint,
   createPendingBeatByDrag,
@@ -757,6 +758,30 @@ describe('enemy tags', () => {
     expect('count' in cleared.beats[1].enemies[0]).toBe(false);
     const removed = removeEnemyTag(cleared, beatId, a.id);
     expect(removed.beats[1].enemies.map((e) => e.name)).toEqual(['B', 'C']);
+  });
+
+  it('adds one enemy or increments the matching count without duplicating', () => {
+    const p = makeBlankProject();
+    const beatId = p.beats[1].id;
+    const first = addOrIncrementEnemyTag(p, beatId, '  Melee  ');
+    expect(first.beats[1].enemies).toHaveLength(1);
+    expect(first.beats[1].enemies[0]).toMatchObject({ name: 'Melee' });
+    expect('count' in first.beats[1].enemies[0]).toBe(false);
+
+    const second = addOrIncrementEnemyTag(first, beatId, 'melee');
+    expect(second.beats[1].enemies).toHaveLength(1);
+    expect(second.beats[1].enemies[0]).toMatchObject({ name: 'Melee', count: 2 });
+
+    const seeded = addEnemyTag(p, beatId, 'Boss', 3);
+    const fourth = addOrIncrementEnemyTag(seeded, beatId, 'BOSS');
+    expect(fourth.beats[1].enemies).toHaveLength(1);
+    expect(fourth.beats[1].enemies[0]).toMatchObject({ name: 'Boss', count: 4 });
+
+    expect(addOrIncrementEnemyTag(fourth, beatId, '   ')).toBe(fourth);
+    expect(addOrIncrementEnemyTag(fourth, 'missing', 'X')).toBe(fourth);
+    const locked = setBeatLocked(fourth, beatId, true);
+    expect(addOrIncrementEnemyTag(locked, beatId, 'Boss')).toBe(locked);
+    expect(addOrIncrementEnemyTag(locked, beatId, 'New')).toBe(locked);
   });
 });
 

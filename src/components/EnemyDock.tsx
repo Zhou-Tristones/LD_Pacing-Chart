@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { ENEMY_NAME_MAX_LENGTH } from '../enemies';
 import { tr } from '../i18n';
 import {
+  addOrIncrementEnemyTag,
   addEnemyPreset,
-  addEnemyTag,
   removeEnemyPreset,
 } from '../model';
 import type {
@@ -41,12 +41,16 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
     setNewEnemy('');
   }, [beatId]);
 
-  if (!beat || beat.kind === 'undecided') return null;
-
-  const activeBeat = beat;
-  const locked = activeBeat.locked === true;
-  const hasEnemy = (name: string) =>
-    activeBeat.enemies.some((tag) => tag.name.toLowerCase() === name.toLowerCase());
+  const pending = beat?.kind === 'undecided';
+  const locked = beat?.locked === true;
+  const targetBeat = beat && !pending && !locked ? beat : null;
+  const inactiveHint = !beat
+    ? '请先选择一个可添加敌人的 Beat。'
+    : pending
+      ? '待定区间不能添加敌人，请先选择一个已确定类型的 Beat；预设库仍可维护。'
+      : locked
+        ? '当前 Beat 已锁定，不能添加敌人；预设库仍可维护。'
+        : '';
 
   function addCustomEnemy() {
     const name = newEnemy.trim();
@@ -54,17 +58,33 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
       notify(tr("请输入敌人标签名称"), 'error');
       return;
     }
-    if (hasEnemy(name)) {
-      notify(tr("同一区间内已存在同名敌人标签"), 'error');
+    if (targetBeat) {
+      const beatId = targetBeat.id;
+      onEdit((cur) =>
+        addEnemyPreset(addOrIncrementEnemyTag(cur, beatId, name), name),
+      );
+      setNewEnemy('');
       return;
     }
-    onEdit((cur) => addEnemyPreset(addEnemyTag(cur, activeBeat.id, name), name));
-    setNewEnemy('');
+    const exists = project.enemyPresets.some(
+      (preset) => preset.toLowerCase() === name.toLowerCase(),
+    );
+    if (!exists) {
+      onEdit((cur) => addEnemyPreset(cur, name));
+      setNewEnemy('');
+      notify(tr("已加入预设库，请选择可添加敌人的 Beat 后点击预设添加。"));
+    } else {
+      notify(tr(inactiveHint), 'error');
+    }
   }
 
   function addPresetEnemy(name: string) {
-    if (hasEnemy(name)) return;
-    onEdit((cur) => addEnemyTag(cur, activeBeat.id, name));
+    if (!targetBeat) {
+      notify(tr(inactiveHint), 'error');
+      return;
+    }
+    const beatId = targetBeat.id;
+    onEdit((cur) => addOrIncrementEnemyTag(cur, beatId, name));
   }
 
   function removePresetEnemy(name: string) {
@@ -73,35 +93,45 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
 
   return (
     <section
-      className={`enemy-dock${locked ? ' is-locked' : ''}`}
+      className={`enemy-dock${locked ? ' is-locked' : ''}${targetBeat ? '' : ' is-inactive'}`}
       aria-labelledby="enemy-dock-title"
-      data-enemy-dock-for={activeBeat.id}
+      data-enemy-dock-for={beat?.id}
+      data-enemy-dock-status={
+        targetBeat ? 'ready' : pending ? 'pending' : locked ? 'locked' : 'no-beat'
+      }
     >
       <div className="enemy-dock-head">
         <span className="enemy-dock-kicker">ENEMY PALETTE</span>
         <h2 id="enemy-dock-title">{tr("添加敌人")}</h2>
         <span className="enemy-dock-target">
-          {tr("BEAT {index} · {kind}{locked}", {
-            index: beatIndex + 1,
-            kind: tr(KIND_LABELS[activeBeat.kind]),
-            locked: locked ? tr("（已锁定）") : '',
-          })}
+          {beat
+            ? tr(
+                pending
+                  ? "BEAT {index} · {kind}（不可添加）"
+                  : "BEAT {index} · {kind}{locked}",
+                {
+                  index: beatIndex + 1,
+                  kind: tr(KIND_LABELS[beat.kind]),
+                  locked: locked ? tr("（已锁定）") : '',
+                },
+              )
+            : tr("未选中 Beat")}
         </span>
       </div>
 
-      <fieldset className="enemy-dock-body" disabled={locked}>
+      <div className="enemy-dock-body">
         <div className="preset-row">
           {project.enemyPresets.length === 0 ? (
-            <span className="preset-empty">{tr("预设库为空，添加敌人时会自动收集到这里。")}</span>
+            <span className="preset-empty">{tr("预设库为空；可在右侧输入名称添加第一个预设。")}</span>
           ) : (
             project.enemyPresets.map((name) => (
               <span key={name} className="enemy-preset">
                 <button
                   type="button"
                   className="btn btn-small btn-preset"
-                  disabled={hasEnemy(name)}
+                  disabled={locked}
                   onClick={() => addPresetEnemy(name)}
-                  title={hasEnemy(name) ? tr("已添加") : tr("添加 {name}", { name })}
+                  title={tr("添加 {name}", { name })}
                 >
                   {name}
                 </button>
@@ -154,9 +184,11 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
             {tr("添加")}
           </button>
         </div>
-      </fieldset>
+      </div>
       <p className="enemy-dock-hint">
-        {tr("每个战斗 Beat 下方会显示一张敌人卡片：左列名称、右列数量（统一为 ×N，数量为 1 时也显示 ×1）。自定义添加的敌人会收入预设库，预设右上角的 × 只删除预设。")}
+        {targetBeat
+          ? tr("点击预设或输入自定义名称：当前 Beat 没有该敌人时添加 ×1，再次点击或添加会把数量 +1；预设右上角的 × 只删除预设库条目。")
+          : tr(inactiveHint)}
       </p>
     </section>
   );
