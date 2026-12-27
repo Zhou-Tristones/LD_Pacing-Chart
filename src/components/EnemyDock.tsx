@@ -83,6 +83,12 @@ function maxDockHeight(section: HTMLElement | null): number {
   return Math.max(MIN_DOCK_HEIGHT, Math.min(MAX_DOCK_HEIGHT, Math.floor(stageHeight * 0.6)));
 }
 
+function elementZoom(element: HTMLElement | null): number {
+  if (!element || element.offsetWidth <= 0) return 1;
+  const ratio = element.getBoundingClientRect().width / element.offsetWidth;
+  return Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+}
+
 function layoutEquals(a: EnemyDockLayout, b: EnemyDockLayout): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
@@ -183,7 +189,7 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
 
   const panesRef = useRef<HTMLDivElement | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
-  const dockResizeRef = useRef<{ startY: number; startHeight: number } | null>(null);
+  const dockResizeRef = useRef<{ startY: number; startHeight: number; zoom: number } | null>(null);
   const [dockHeight, setDockHeight] = useState<number | null>(() => readDockHeight());
   const resizeRef = useRef<{
     index: number;
@@ -651,9 +657,9 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
     if (!section) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    const startHeight = section.getBoundingClientRect().height;
-    dockResizeRef.current = { startY: event.clientY, startHeight };
-    setDockHeight(Math.round(startHeight));
+    const zoom = elementZoom(section);
+    const startHeight = section.getBoundingClientRect().height / zoom;
+    dockResizeRef.current = { startY: event.clientY, startHeight, zoom };
   }
 
   function moveDockResize(event: ReactPointerEvent<HTMLDivElement>) {
@@ -662,7 +668,7 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
     event.preventDefault();
     const max = maxDockHeight(sectionRef.current);
     const next = clamp(
-      state.startHeight + (state.startY - event.clientY),
+      state.startHeight + (state.startY - event.clientY) / state.zoom,
       MIN_DOCK_HEIGHT,
       max,
     );
@@ -684,7 +690,10 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
     }
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     event.preventDefault();
-    const current = sectionRef.current?.getBoundingClientRect().height ?? MIN_DOCK_HEIGHT;
+    const section = sectionRef.current;
+    const current = section
+      ? section.getBoundingClientRect().height / elementZoom(section)
+      : MIN_DOCK_HEIGHT;
     const max = maxDockHeight(sectionRef.current);
     const next = clamp(
       current + (event.key === 'ArrowUp' ? DOCK_HEIGHT_STEP : -DOCK_HEIGHT_STEP),
