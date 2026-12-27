@@ -5799,6 +5799,29 @@ html {
   cursor: pointer;
 }
 
+.category-tab-input {
+  field-sizing: content;
+  min-width: 44px;
+  max-width: 180px;
+  padding: 0 6px;
+  border-color: var(--accent);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 19px;
+  cursor: text;
+  user-select: text;
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.category-tab-input:hover {
+  color: var(--ink);
+  border-color: var(--accent);
+  background: var(--panel);
+}
+
 .category-add-btn,
 .enemy-add-preset-btn {
   display: inline-grid;
@@ -5870,7 +5893,6 @@ html {
   color: #e5484d;
 }
 
-.category-form,
 .preset-add-form {
   display: flex;
   align-items: center;
@@ -5885,7 +5907,6 @@ html {
   border-bottom: 0;
 }
 
-.category-form .field-input,
 .preset-add-form .field-input {
   flex: 1 1 120px;
   min-width: 0;
@@ -5894,7 +5915,6 @@ html {
   font-size: 11px;
 }
 
-.category-form .btn-small,
 .preset-add-form .btn-small {
   height: 26px;
   padding: 0 8px;
@@ -5933,7 +5953,6 @@ html {
   opacity: 0.6;
 }
 
-.category-form .btn-primary,
 .preset-add-form .btn-primary {
   border-color: #2ea44f;
   background: #2ea44f;
@@ -6073,6 +6092,12 @@ html {
   cursor: default;
 }
 
+.preset-card.is-name-editing {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--panel) 86%, transparent);
+  cursor: default;
+}
+
 .preset-card-head {
   display: flex;
   align-items: center;
@@ -6200,25 +6225,21 @@ html {
   font-weight: 400;
 }
 
-.preset-rename-form {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-}
-
 .preset-name-input {
   flex: 1 1 auto;
   min-width: 0;
-  height: 20px;
-  padding: 2px 5px;
-  border: 1px solid var(--line);
+  height: 18px;
+  padding: 0 3px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line));
   border-radius: 3px;
-  background: var(--panel);
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
   color: var(--ink);
   font: inherit;
   font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 .preset-name-input:focus,

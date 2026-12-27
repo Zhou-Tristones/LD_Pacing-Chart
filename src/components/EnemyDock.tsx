@@ -193,6 +193,8 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
   const renameSuppressClickRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const categoryNameInputRef = useRef<HTMLInputElement | null>(null);
   const presetNameInputRef = useRef<HTMLInputElement | null>(null);
+  const categoryRenameDoneRef = useRef(false);
+  const presetRenameDoneRef = useRef(false);
 
   useEffect(() => {
     if (!categoryFormId) return;
@@ -305,20 +307,39 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
   }
 
   function openRenameCategory(paneId: string, category: EnemyCategory) {
+    categoryRenameDoneRef.current = false;
     setCategoryFormPane(paneId);
     setCategoryFormId(category.id);
     setCategoryName(category.name);
   }
 
-  function submitCategory(e: FormEvent) {
-    e.preventDefault();
-    if (!categoryFormPane || !categoryFormId) return;
+  function cancelCategoryRename() {
+    categoryRenameDoneRef.current = true;
+    setCategoryFormPane(null);
+    setCategoryFormId(null);
+    setCategoryName('');
+  }
+
+  function commitCategoryRename(refocusOnError = true) {
+    if (!categoryFormPane || !categoryFormId || categoryRenameDoneRef.current) return;
     const name = categoryName.trim();
     const problem = enemyCategoryNameProblem(project, name, categoryFormId);
     if (problem) {
       notify(categoryProblemMessage(problem), 'error');
+      if (refocusOnError) {
+        window.requestAnimationFrame(() => {
+          categoryNameInputRef.current?.focus();
+          categoryNameInputRef.current?.select();
+        });
+      } else {
+        categoryRenameDoneRef.current = true;
+        setCategoryFormPane(null);
+        setCategoryFormId(null);
+        setCategoryName('');
+      }
       return;
     }
+    categoryRenameDoneRef.current = true;
     onEdit((current) => renameEnemyCategory(current, categoryFormId, name));
     setCategoryFormPane(null);
     setCategoryFormId(null);
@@ -334,6 +355,7 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
   }
 
   function startRenamePreset(name: string) {
+    presetRenameDoneRef.current = false;
     setNoteEditingPreset(null);
     setEditingPresetName(name);
     setPresetNameDraft(name);
@@ -415,19 +437,30 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
   }, [categoryById]);
 
   function cancelRenamePreset() {
+    presetRenameDoneRef.current = true;
     setEditingPresetName(null);
     setPresetNameDraft('');
   }
 
-  function submitPresetRename(e: FormEvent) {
-    e.preventDefault();
-    if (!editingPresetName) return;
+  function commitPresetRename(refocusOnError = true) {
+    if (!editingPresetName || presetRenameDoneRef.current) return;
     const name = presetNameDraft.trim();
     const problem = enemyPresetNameProblem(project, name, editingPresetName);
     if (problem) {
       notify(presetProblemMessage(problem), 'error');
+      if (refocusOnError) {
+        window.requestAnimationFrame(() => {
+          presetNameInputRef.current?.focus();
+          presetNameInputRef.current?.select();
+        });
+      } else {
+        presetRenameDoneRef.current = true;
+        setEditingPresetName(null);
+        setPresetNameDraft('');
+      }
       return;
     }
+    presetRenameDoneRef.current = true;
     onEdit((current) => renameEnemyPreset(current, editingPresetName, name));
     setEditingPresetName(null);
     setPresetNameDraft('');
@@ -671,7 +704,6 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
           const presets = project.enemyPresets.filter(
             (name) => (project.enemyPresetCategories[name] ?? null) === pane.active,
           );
-          const showCategoryForm = categoryFormPane === pane.id && categoryFormId !== null;
           return (
             <div
               key={pane.id}
@@ -719,6 +751,37 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                     {pane.tabs.map((tab, tabIndex) => {
                       const isActive = pane.active === tab;
                       const label = tab === null ? tr('未分类') : categoryById.get(tab)?.name ?? tab;
+                      const editingCategory =
+                        tab !== null && categoryFormPane === pane.id && categoryFormId === tab;
+                      if (editingCategory) {
+                        return (
+                          <input
+                            key={tab}
+                            ref={categoryNameInputRef}
+                            type="text"
+                            className={`category-tab category-tab-input${isActive ? ' is-active' : ''}`}
+                            value={categoryName}
+                            size={Math.min(ENEMY_NAME_MAX_LENGTH, Math.max(2, categoryName.length))}
+                            onChange={(event) => setCategoryName(event.target.value)}
+                            aria-label={tr('敌人类别名称')}
+                            maxLength={ENEMY_NAME_MAX_LENGTH}
+                            autoComplete="off"
+                            autoFocus
+                            onMouseDown={(event) => event.stopPropagation()}
+                            onBlur={() => commitCategoryRename(false)}
+                            onKeyDown={(event) => {
+                              event.stopPropagation();
+                              if (event.key === 'Enter') {
+                                event.preventDefault();
+                                commitCategoryRename(true);
+                              } else if (event.key === 'Escape') {
+                                event.preventDefault();
+                                cancelCategoryRename();
+                              }
+                            }}
+                          />
+                        );
+                      }
                       return (
                         <button
                           key={tab === null ? '__uncategorized' : tab}
@@ -773,7 +836,7 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                       +
                     </button>
                   </div>
-                  {activeCat && (
+                  {activeCat && !(categoryFormPane === pane.id && categoryFormId === activeCat.id) && (
                     <div className="category-actions">
                       <button
                         type="button"
@@ -790,55 +853,6 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                     </div>
                   )}
                 </div>
-
-                {showCategoryForm && (
-                  <form
-                    className="category-form"
-                    onSubmit={submitCategory}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape') {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        setCategoryFormPane(null);
-                        setCategoryFormId(null);
-                        setCategoryName('');
-                      }
-                    }}
-                  >
-                    <input
-                      ref={categoryNameInputRef}
-                      type="text"
-                      className="field-input"
-                      value={categoryName}
-                      onChange={(event) => setCategoryName(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape') {
-                          setCategoryFormPane(null);
-                          setCategoryFormId(null);
-                          setCategoryName('');
-                        }
-                      }}
-                      placeholder={tr('类别名称…')}
-                      aria-label={tr('敌人类别名称')}
-                      maxLength={ENEMY_NAME_MAX_LENGTH}
-                      autoFocus
-                    />
-                    <button type="submit" className="btn btn-small btn-primary">
-                      {tr('保存')}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-small"
-                      onClick={() => {
-                        setCategoryFormPane(null);
-                        setCategoryFormId(null);
-                        setCategoryName('');
-                      }}
-                    >
-                      {tr('取消')}
-                    </button>
-                  </form>
-                )}
 
                 <div
                   className="enemy-pane-content"
@@ -875,7 +889,7 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                           return (
                             <div
                               key={name}
-                              className={`preset-card${editingName || editingNote ? ' is-editing' : ''}`}
+                              className={`preset-card${editingNote ? ' is-editing' : ''}${editingName ? ' is-name-editing' : ''}`}
                               data-preset-name={name}
                               draggable={!editingName && !editingNote}
                               onDragStart={(event) => startPresetDrag(event, name)}
@@ -884,47 +898,29 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                               <div className="preset-card-head">
                                 <span className="preset-drag-grip" aria-hidden="true">⠿</span>
                                 {editingName ? (
-                                  <form
-                                    className="preset-rename-form"
-                                    onSubmit={submitPresetRename}
+                                  <input
+                                    ref={presetNameInputRef}
+                                    type="text"
+                                    className="preset-name-input"
+                                    value={presetNameDraft}
+                                    onChange={(event) => setPresetNameDraft(event.target.value)}
+                                    aria-label={tr('敌人预设名称')}
+                                    maxLength={ENEMY_NAME_MAX_LENGTH}
+                                    autoComplete="off"
+                                    autoFocus
+                                    onMouseDown={(event) => event.stopPropagation()}
+                                    onBlur={() => commitPresetRename(false)}
                                     onKeyDown={(event) => {
-                                      if (event.key === 'Escape') {
+                                      event.stopPropagation();
+                                      if (event.key === 'Enter') {
                                         event.preventDefault();
-                                        event.stopPropagation();
+                                        commitPresetRename(true);
+                                      } else if (event.key === 'Escape') {
+                                        event.preventDefault();
                                         cancelRenamePreset();
                                       }
                                     }}
-                                  >
-                                    <input
-                                      ref={presetNameInputRef}
-                                      type="text"
-                                      className="preset-name-input"
-                                      value={presetNameDraft}
-                                      onChange={(event) => setPresetNameDraft(event.target.value)}
-                                      aria-label={tr('敌人预设名称')}
-                                      maxLength={ENEMY_NAME_MAX_LENGTH}
-                                      autoComplete="off"
-                                      autoFocus
-                                      onMouseDown={(event) => event.stopPropagation()}
-                                    />
-                                    <button
-                                      type="submit"
-                                      className="preset-icon-btn is-confirm"
-                                      aria-label={tr('保存名称')}
-                                      title={tr('保存')}
-                                    >
-                                      <ActionIcon name="check" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="preset-icon-btn"
-                                      aria-label={tr('取消')}
-                                      title={tr('取消')}
-                                      onClick={cancelRenamePreset}
-                                    >
-                                      <ActionIcon name="close" />
-                                    </button>
-                                  </form>
+                                  />
                                 ) : (
                                   <>
                                     <span
