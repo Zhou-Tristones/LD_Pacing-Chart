@@ -5608,25 +5608,31 @@ html {
 }
 
 .enemy-category-dock.enemy-dock {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-areas:
+    'head panes'
+    'hint hint';
+  gap: 4px 10px;
   align-items: stretch;
-  gap: 6px;
   max-height: min(300px, 48%);
-  padding: 7px 12px 8px;
+  padding: 6px 10px 6px 12px;
   overflow: hidden;
 }
 
 .enemy-category-dock .enemy-dock-head {
+  grid-area: head;
   display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 3px 10px;
-  min-width: 0;
-  padding: 0 0 5px;
-  border-right: 0;
-  border-bottom: 1px solid var(--line);
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  min-width: 112px;
+  max-width: 200px;
+  padding: 0 10px 0 0;
+  border-right: 1px solid var(--line);
+  border-bottom: 0;
 }
 
 .enemy-category-dock .enemy-dock-head h2 {
@@ -5646,9 +5652,10 @@ html {
 
 .enemy-panes {
   display: flex;
+  grid-area: panes;
   align-items: stretch;
   width: 100%;
-  min-height: 86px;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -5904,8 +5911,10 @@ html {
 }
 
 .enemy-category-dock .enemy-dock-hint {
-  grid-column: auto;
+  grid-area: hint;
   margin: 0;
+  padding-top: 3px;
+  border-top: 1px solid var(--line);
   font-size: 9.5px;
   line-height: 1.4;
   color: var(--faint);
@@ -5947,12 +5956,26 @@ html {
 
 @container (max-width: 560px) {
   .enemy-category-dock.enemy-dock {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'head'
+      'panes'
+      'hint';
+    gap: 5px;
     max-height: none;
     padding: 7px 10px 8px 12px;
   }
 
   .enemy-category-dock .enemy-dock-head {
-    padding-bottom: 5px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: flex-start;
+    gap: 3px 10px;
+    max-width: none;
+    padding: 0 0 5px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
   }
 
   .enemy-panes {
@@ -5981,6 +6004,8 @@ html {
   }
 
   .enemy-category-dock .enemy-dock-hint {
-    grid-column: 1;
+    grid-area: hint;
+    padding-top: 0;
+    border-top: 0;
   }
 }
