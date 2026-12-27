@@ -900,7 +900,7 @@ export function EnemyDock({
                       return (
                         <span
                           key={tab === null ? '__uncategorized' : tab}
-                          className="category-tab-item"
+                          className={`category-tab-item${isActive && tab !== null && activeCat ? ' has-delete' : ''}`}
                           role="presentation"
                         >
                           <button
@@ -994,9 +994,6 @@ export function EnemyDock({
                 >
                   <div className="preset-strip">
                     <div className="preset-grid">
-                      {presets.length === 0 && (
-                        <span className="preset-empty">{tr('该类别暂无预设。')}</span>
-                      )}
                       {presets.map((name) => {
                           const presetTag = targetBeat?.enemies.find(
                             (enemy) => enemy.name.trim().toLowerCase() === name.trim().toLowerCase(),
