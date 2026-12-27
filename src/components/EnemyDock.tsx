@@ -564,7 +564,7 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                   <div className="preset-row">
                     {presets.length === 0 ? (
                       <span className="preset-empty">
-                        {tr('该类别暂无预设；点击绿色＋添加。')}
+                        {tr('该类别暂无预设；点击小加号添加。')}
                       </span>
                     ) : (
                       presets.map((name) => (

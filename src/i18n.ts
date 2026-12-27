@@ -713,7 +713,7 @@ const EN: Record<string, string> = {
   "敌人类别名称": "Category name",
   "新敌人类别名称": "New category name",
   "创建类别": "Create category",
-  "该类别暂无预设；点击绿色＋添加。": "No presets in this category yet; click the green + to add one.",
+    "该类别暂无预设；点击小加号添加。": "No presets in this category yet; click the small + to add one.",
   "左键添加一个 {name}，右键减少一个": "Left-click to add one {name}; right-click to remove one",
   "从预设库和所有 Beat 删除 {name}": "Remove {name} from the preset library and all Beats",
   "添加敌人预设": "Add enemy preset",
