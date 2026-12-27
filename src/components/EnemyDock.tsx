@@ -63,6 +63,15 @@ const MIN_PANE_SHARE = 0.15;
 const MIN_DOCK_HEIGHT = 64;
 const MAX_DOCK_HEIGHT = 520;
 const DOCK_HEIGHT_STEP = 16;
+const PRESET_REVEAL_DURATION_MS = 2000;
+
+/** A chart enemy-row click asking the palette to show and pulse that enemy's preset. */
+export interface PresetRevealRequest {
+  /** Enemy name as stored on the clicked Beat tag. */
+  name: string;
+  /** Increases on every click so repeated clicks restart the reveal pulse. */
+  nonce: number;
+}
 
 function readDockHeight(): number | null {
   if (typeof window === 'undefined') return null;
@@ -142,6 +151,8 @@ export interface EnemyDockProps {
   notify: Notify;
   /** Lets the app pause global shortcuts while the delete-category confirmation is open. */
   onConfirmDialogOpenChange?: (open: boolean) => void;
+  /** Latest chart enemy-row click; reveals the matching preset card for two seconds. */
+  presetReveal?: PresetRevealRequest | null;
 }
 
 export function EnemyDock({
@@ -150,6 +161,7 @@ export function EnemyDock({
   onEdit,
   notify,
   onConfirmDialogOpenChange,
+  presetReveal = null,
 }: EnemyDockProps) {
   const beatIndex =
     selection?.type === 'beat'
@@ -195,6 +207,14 @@ export function EnemyDock({
   const [categoryFormId, setCategoryFormId] = useState<string | null>(null);
   const [categoryName, setCategoryName] = useState('');
   const [categoryDeleteTarget, setCategoryDeleteTarget] = useState<string | null>(null);
+  const [revealedPreset, setRevealedPreset] = useState<{
+    name: string;
+    paneId: string;
+    nonce: number;
+  } | null>(null);
+  const revealTimerRef = useRef<number | null>(null);
+  const lastTouchedPaneRef = useRef<string | null>(null);
+  const presetCardRefs = useRef(new Map<string, HTMLDivElement>());
   const deleteDialogRef = useRef<HTMLDivElement | null>(null);
   const deletingCategory = categoryDeleteTarget
     ? project.enemyCategories.find((category) => category.id === categoryDeleteTarget) ?? null
@@ -328,11 +348,77 @@ export function EnemyDock({
   }
 
   function updatePane(paneId: string, patch: Partial<EnemyDockLayout['panes'][number]>) {
+    lastTouchedPaneRef.current = paneId;
     setLayout((previous) => ({
       ...previous,
       panes: previous.panes.map((pane) => (pane.id === paneId ? { ...pane, ...patch } : pane)),
     }));
   }
+
+  function presetCategoryId(name: string): string | null {
+    const categoryId = project.enemyPresetCategories[name] ?? null;
+    return categoryId !== null && categoryById.has(categoryId) ? categoryId : null;
+  }
+
+  useEffect(() => {
+    if (!presetReveal) return;
+    if (revealTimerRef.current !== null) {
+      window.clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    const wanted = presetReveal.name.trim().toLowerCase();
+    const name = project.enemyPresets.find((item) => item.trim().toLowerCase() === wanted) ?? null;
+    if (!name) {
+      setRevealedPreset(null);
+      return;
+    }
+    const categoryId = presetCategoryId(name);
+    const panes = layout.panes;
+    // Prefer a pane that already shows the category, then the most recently used pane that
+    // owns the category tab, then any holder, then the most recently used pane, then the first pane.
+    const holders = panes.filter((pane) => pane.tabs.includes(categoryId));
+    const targetPane =
+      holders.find((pane) => pane.active === categoryId) ??
+      holders.find((pane) => pane.id === lastTouchedPaneRef.current) ??
+      holders[0] ??
+      panes.find((pane) => pane.id === lastTouchedPaneRef.current) ??
+      panes[0];
+    if (!targetPane) return;
+    if (targetPane.active !== categoryId) {
+      const paneId = targetPane.id;
+      setLayout((previous) => ({
+        ...previous,
+        panes: previous.panes.map((pane) =>
+          pane.id === paneId ? { ...pane, active: categoryId } : pane,
+        ),
+      }));
+    }
+    setRevealedPreset({ name, paneId: targetPane.id, nonce: presetReveal.nonce });
+    revealTimerRef.current = window.setTimeout(() => {
+      revealTimerRef.current = null;
+      setRevealedPreset((previous) =>
+        previous && previous.nonce === presetReveal.nonce ? null : previous,
+      );
+    }, PRESET_REVEAL_DURATION_MS);
+    // Only a new click request should trigger a reveal; layout/project changes must not restart it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetReveal]);
+
+  useEffect(() => {
+    if (!revealedPreset) return;
+    const card = presetCardRefs.current.get(`${revealedPreset.paneId}::${revealedPreset.name}`);
+    card?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [revealedPreset]);
+
+  useEffect(
+    () => () => {
+      if (revealTimerRef.current !== null) {
+        window.clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   function addPresetEnemy(name: string) {
     if (!targetBeat) {
@@ -362,6 +448,7 @@ export function EnemyDock({
   }
 
   function createUntitledCategory(paneId: string) {
+    lastTouchedPaneRef.current = paneId;
     const name = nextUntitledName(
       tr('未命名类别'),
       project.enemyCategories.map((category) => category.name),
@@ -568,6 +655,7 @@ export function EnemyDock({
 
   function moveCategoryToPane(tabId: string, paneId: string, index?: number) {
     if (!tabId) return;
+    lastTouchedPaneRef.current = paneId;
     setLayout((previous) =>
       moveCategoryTab(previous, project.enemyCategories, tabId, paneId, index),
     );
@@ -576,6 +664,7 @@ export function EnemyDock({
 
   function splitCategoryTo(tabId: string, paneId: string, side: DockSide) {
     if (!tabId) return;
+    lastTouchedPaneRef.current = paneId;
     setLayout((previous) => splitCategoryTab(previous, project.enemyCategories, tabId, paneId, side));
     setDraggingCategory(null);
   }
@@ -867,6 +956,9 @@ export function EnemyDock({
                 className="enemy-pane"
                 data-category-pane={paneIndex}
                 data-pane-size={layout.sizes[paneIndex] ?? 1}
+                onPointerDownCapture={() => {
+                  lastTouchedPaneRef.current = pane.id;
+                }}
               >
                 <div className="enemy-pane-head">
                   <div
@@ -1039,18 +1131,34 @@ export function EnemyDock({
                           const editingName = editingPresetName === name;
                           const editingNote = noteEditingPreset === name;
                           const note = project.enemyPresetNotes[name] ?? '';
+                          const revealed =
+                            revealedPreset?.paneId === pane.id && revealedPreset.name === name;
                           return (
                             <div
                               key={name}
-                              className={`preset-card${editingNote ? ' is-editing' : ''}${editingName ? ' is-name-editing' : ''}${draggingPreset === name ? ' is-dragging' : ''}${presetDropTarget?.name === name ? ` is-drop-${presetDropTarget.placement}` : ''}`}
+                              ref={(node) => {
+                                const refKey = `${pane.id}::${name}`;
+                                if (node) presetCardRefs.current.set(refKey, node);
+                                else presetCardRefs.current.delete(refKey);
+                              }}
+                              className={`preset-card${editingNote ? ' is-editing' : ''}${editingName ? ' is-name-editing' : ''}${draggingPreset === name ? ' is-dragging' : ''}${presetDropTarget?.name === name ? ` is-drop-${presetDropTarget.placement}` : ''}${revealed ? ' is-revealed' : ''}`}
                               data-preset-name={name}
                               data-drop-placement={presetDropTarget?.name === name ? presetDropTarget.placement : undefined}
+                              data-preset-revealed={revealed ? 'true' : undefined}
+                              data-reveal-nonce={revealed ? revealedPreset?.nonce : undefined}
                               onDragOver={(event) => overPresetCard(event, name)}
                               onDrop={(event) => dropOnPresetCard(event, name)}
                             >
                               {presetDropTarget?.name === name && (
                                 <span
                                   className={`preset-drop-indicator is-${presetDropTarget.placement}`}
+                                  aria-hidden="true"
+                                />
+                              )}
+                              {revealed && (
+                                <span
+                                  key={`preset-reveal-${revealedPreset?.nonce ?? 0}`}
+                                  className="preset-reveal-flash"
                                   aria-hidden="true"
                                 />
                               )}

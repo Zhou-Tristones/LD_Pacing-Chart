@@ -14,7 +14,7 @@ import {
 } from 'react';
 import { ChartEditor } from './components/ChartEditor';
 import { ExportDialog } from './components/ExportDialog';
-import { EnemyDock } from './components/EnemyDock';
+import { EnemyDock, type PresetRevealRequest } from './components/EnemyDock';
 import { Inspector } from './components/Inspector';
 import { Outliner } from './components/Outliner';
 import { ProjectLibrary } from './components/ProjectLibrary';
@@ -516,6 +516,12 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
   const [exportOpen, setExportOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [enemyDeleteDialogOpen, setEnemyDeleteDialogOpen] = useState(false);
+  const [presetReveal, setPresetReveal] = useState<PresetRevealRequest | null>(null);
+  const presetRevealNonceRef = useRef(0);
+  const revealEnemyPreset = useCallback((name: string) => {
+    presetRevealNonceRef.current += 1;
+    setPresetReveal({ name, nonce: presetRevealNonceRef.current });
+  }, []);
   const [theme, setTheme] = useState<Theme>(() => initialTheme ?? loadTheme());
   const [language, setLanguage] = useState<Language>(() => loadLanguage());
   const [uiScale, setUiScale] = useState<UiScale>(() => loadUiScale());
@@ -1831,6 +1837,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
                   onEdit={applyImmediate}
                   edit={edit}
                   notify={notify}
+                  onPickEnemy={revealEnemyPreset}
                   tone={theme}
                   language={language}
                   snapLocked={snapLocked}
@@ -1844,6 +1851,7 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
             onEdit={applyImmediate}
             notify={notify}
             onConfirmDialogOpenChange={setEnemyDeleteDialogOpen}
+            presetReveal={presetReveal}
           />
         </section>
 

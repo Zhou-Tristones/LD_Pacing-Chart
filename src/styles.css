@@ -6185,6 +6185,38 @@ html {
   opacity: 0.45;
 }
 
+.preset-card.is-revealed {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.preset-reveal-flash {
+  position: absolute;
+  inset: -3px;
+  border: 2px solid var(--accent);
+  border-radius: 7px;
+  pointer-events: none;
+  animation: preset-reveal-flash 0.5s ease-in-out infinite alternate;
+}
+
+@keyframes preset-reveal-flash {
+  from {
+    opacity: 0.2;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .preset-reveal-flash {
+    animation: none;
+    opacity: 0.65;
+  }
+}
+
 .preset-drop-indicator {
   position: absolute;
   top: 2px;

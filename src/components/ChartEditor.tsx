@@ -54,6 +54,8 @@ export interface ChartEditorProps {
   onEdit: (updater: Project | ((current: Project) => Project)) => void;
   onSelect: (selection: Selection) => void;
   notify: Notify;
+  /** A plain click (no drag) on an enemy row reveals that enemy's preset in the dock. */
+  onPickEnemy?: (name: string) => void;
   /** Canvas palette, following the editor theme while exports stay light. */
   tone?: ChartTone;
   language?: Language;
@@ -116,6 +118,8 @@ const POINT_HIT_RADIUS = 17;
 /** Extra interaction margin around a control point so small points stay easy to grab. */
 const POINT_HIT_PADDING = 4;
 const BOUNDARY_HIT_RADIUS = 9;
+/** Pointer travel below this distance still counts as a row click rather than a reorder drag. */
+const ENEMY_PICK_MOVE_TOLERANCE = 4;
 const TIP_PADDING_X = 13;
 const POINT_HOVER_EVENT_FONT_SIZE = 15;
 const POINT_HOVER_VALUE_FONT_SIZE = 13;
@@ -251,6 +255,7 @@ export function ChartEditor({
   onEdit,
   onSelect,
   notify,
+  onPickEnemy,
   tone = 'light',
   language = 'zh',
   snapLocked = true,
@@ -260,6 +265,13 @@ export function ChartEditor({
   const enemyCards = useMemo(() => enemyCardLayouts(project, layout), [project, layout]);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  const enemyPickRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    enemyName: string;
+    moved: boolean;
+  } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [tip, setTip] = useState<Tip | null>(null);
   const [hoverBoundary, setHoverBoundary] = useState<HoverBoundary | null>(null);
@@ -359,6 +371,7 @@ export function ChartEditor({
     }
     const p = clientToSvg(e.clientX, e.clientY);
     if (!p) return;
+    enemyPickRef.current = null;
     updateHoverBoundary(null);
     hidePointHover();
 
@@ -439,21 +452,30 @@ export function ChartEditor({
     if (cardHit) {
       const beat = cardHit.card.beat;
       onSelect({ type: 'beat', id: beat.id });
-      if (cardHit.rowIndex !== null && !beat.locked && cardHit.card.rows.length > 1) {
+      if (cardHit.rowIndex !== null) {
         const row = cardHit.card.rows[cardHit.rowIndex];
-        beginDrag(
-          {
-            kind: 'enemy-row',
-            beatId: beat.id,
-            tagId: row.enemy.id,
-            base: project,
-            pointerId: e.pointerId,
-            cardTop: cardHit.card.y,
-            rowCount: cardHit.card.rows.length,
-          },
-          e,
-        );
-        e.preventDefault();
+        enemyPickRef.current = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          enemyName: row.enemy.name,
+          moved: false,
+        };
+        if (!beat.locked && cardHit.card.rows.length > 1) {
+          beginDrag(
+            {
+              kind: 'enemy-row',
+              beatId: beat.id,
+              tagId: row.enemy.id,
+              base: project,
+              pointerId: e.pointerId,
+              cardTop: cardHit.card.y,
+              rowCount: cardHit.card.rows.length,
+            },
+            e,
+          );
+          e.preventDefault();
+        }
       }
       return;
     }
@@ -490,6 +512,14 @@ export function ChartEditor({
   }
 
   function handlePointerMove(e: ReactPointerEvent<SVGSVGElement>) {
+    const enemyPick = enemyPickRef.current;
+    if (enemyPick && enemyPick.pointerId === e.pointerId && !enemyPick.moved) {
+      const dx = e.clientX - enemyPick.startX;
+      const dy = e.clientY - enemyPick.startY;
+      if (dx * dx + dy * dy > ENEMY_PICK_MOVE_TOLERANCE * ENEMY_PICK_MOVE_TOLERANCE) {
+        enemyPick.moved = true;
+      }
+    }
     const drag = dragRef.current;
     if (!drag) {
       if (e.pointerType === 'touch') {
@@ -677,9 +707,18 @@ export function ChartEditor({
   }
 
   function finishPointer(e: ReactPointerEvent<SVGSVGElement>, cancelled: boolean) {
+    const enemyPick = enemyPickRef.current;
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (!drag || drag.pointerId !== e.pointerId) {
+      // Single-row and locked cards never start a drag; resolve their row clicks here.
+      if (enemyPick && enemyPick.pointerId === e.pointerId) {
+        enemyPickRef.current = null;
+        if (!cancelled && !enemyPick.moved) onPickEnemy?.(enemyPick.enemyName);
+      }
+      return;
+    }
     dragRef.current = null;
+    enemyPickRef.current = null;
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
@@ -707,6 +746,9 @@ export function ChartEditor({
         if (pending) onSelect({ type: 'beat', id: pending.id });
       }
       edit.end();
+    }
+    if (!cancelled && drag.kind === 'enemy-row' && enemyPick && enemyPick.pointerId === e.pointerId && !enemyPick.moved) {
+      onPickEnemy?.(enemyPick.enemyName);
     }
     setDragging(false);
     setTip(null);
@@ -835,6 +877,7 @@ export function ChartEditor({
         const active = dragRef.current;
         if (active && active.pointerId === e.pointerId) {
           dragRef.current = null;
+          enemyPickRef.current = null;
           edit.end();
           setDragging(false);
           setTip(null);
