@@ -5811,6 +5811,26 @@ html {
   cursor: pointer;
 }
 
+.category-tab.is-uncategorized {
+  --category-tab-surface: color-mix(in srgb, var(--panel) 62%, transparent);
+  --category-tab-stripe: color-mix(in srgb, var(--ink) 12%, transparent);
+  background:
+    repeating-linear-gradient(
+      45deg,
+      transparent 0 4px,
+      var(--category-tab-stripe) 4px 5px
+    ),
+    var(--category-tab-surface);
+}
+
+.category-tab.is-uncategorized:hover {
+  --category-tab-surface: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.category-tab.is-uncategorized.is-active {
+  --category-tab-surface: color-mix(in srgb, var(--accent) 9%, var(--panel));
+}
+
 .category-tab-input {
   field-sizing: content;
   min-width: 44px;

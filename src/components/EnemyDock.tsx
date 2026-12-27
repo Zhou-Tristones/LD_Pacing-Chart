@@ -918,7 +918,7 @@ export function EnemyDock({
                             type="button"
                             role="tab"
                             aria-selected={isActive}
-                            className={`category-tab${isActive ? ' is-active' : ''}${tab === null ? ' is-pinned' : ''}`}
+                            className={`category-tab${isActive ? ' is-active' : ''}${tab === null ? ' is-pinned is-uncategorized' : ''}`}
                             data-category-tab={tab === null ? '__uncategorized' : tab}
                             data-rename-category-id={tab === null ? undefined : tab}
                             data-rename-pane-id={tab === null ? undefined : pane.id}
