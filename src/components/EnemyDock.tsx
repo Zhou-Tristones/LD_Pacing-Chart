@@ -1007,7 +1007,6 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                                         onClick={() => startEditNote(name)}
                                       >
                                         <ActionIcon name="note" />
-                                        {hasNote && <span className="preset-note-dot" aria-hidden="true" />}
                                       </button>
                                       <button
                                         type="button"
