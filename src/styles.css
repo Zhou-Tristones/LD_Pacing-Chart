@@ -5760,6 +5760,14 @@ html {
   min-width: 0;
 }
 
+.category-tab-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
 .category-tab {
   height: 21px;
   padding: 0 7px;
@@ -5829,8 +5837,7 @@ html {
   box-shadow: none;
 }
 
-.category-add-btn,
-.enemy-add-preset-btn {
+.category-add-btn {
   display: inline-grid;
   place-items: center;
   flex: 0 0 auto;
@@ -5849,13 +5856,11 @@ html {
   transition: background 0.12s ease, color 0.12s ease, transform 0.12s ease;
 }
 
-:root[data-theme='dark'] .category-add-btn,
-:root[data-theme='dark'] .enemy-add-preset-btn {
+:root[data-theme='dark'] .category-add-btn {
   color: color-mix(in srgb, var(--ink) 62%, transparent);
 }
 
-.category-add-btn:hover,
-.enemy-add-preset-btn:hover {
+.category-add-btn:hover {
   background: color-mix(in srgb, var(--ink) 10%, transparent);
   color: var(--ink);
 }
@@ -5865,39 +5870,28 @@ html {
   margin-left: 0;
 }
 
-.category-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: 0 0 auto;
-  padding-bottom: 0;
-}
-
-.category-action-btn {
+.category-tab-delete {
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
   padding: 0;
-  border: 1px solid transparent;
+  border: 1px solid var(--danger-border-strong);
   border-radius: 4px;
-  background: transparent;
-  color: var(--ink-soft);
+  background: var(--danger-soft);
+  color: var(--danger);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 600;
   line-height: 1;
   cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 }
 
-.category-action-btn:hover {
-  border-color: var(--line);
-  background: var(--panel);
-  color: var(--ink);
-}
-
-.category-action-btn.is-danger:hover {
-  border-color: color-mix(in srgb, #e5484d 60%, var(--line));
-  color: #e5484d;
+.category-tab-delete:hover {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 16%, var(--danger-soft));
 }
 
 .preset-add-form {
@@ -6070,14 +6064,82 @@ html {
 }
 
 .enemy-pane-content .preset-empty {
-  flex: 1 1 auto;
-  padding: 4px 0;
+  display: flex;
+  align-items: center;
+  min-height: 50px;
+  padding: 4px 2px;
   font-size: 10px;
   color: var(--faint);
+  white-space: nowrap;
 }
 
-.preset-strip-add {
-  margin-top: 5px;
+.preset-add-card {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  justify-self: start;
+  gap: 2px;
+  width: 104px;
+  min-height: 50px;
+  padding: 4px 8px;
+  border: 1px dashed color-mix(in srgb, var(--ink) 34%, var(--line));
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--panel) 35%, transparent);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.preset-add-plus {
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.preset-add-card:hover {
+  border-color: color-mix(in srgb, var(--ink) 55%, var(--line));
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink);
+}
+
+:root[data-theme='dark'] .preset-add-card {
+  border-color: color-mix(in srgb, var(--ink) 26%, var(--line));
+  color: color-mix(in srgb, var(--ink) 62%, transparent);
+}
+
+.enemy-dialog {
+  width: min(460px, 100%);
+  padding: 0;
+  overflow: hidden;
+}
+
+.enemy-dialog .modal-head {
+  margin: 0;
+  padding: 20px 22px 14px;
+}
+
+.enemy-dialog .modal-sub {
+  margin-top: 6px;
+  line-height: 1.6;
+}
+
+.enemy-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 22px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.enemy-dialog-foot .btn {
+  height: 30px;
+  padding: 0 14px;
+  font-size: 11px;
 }
 
 .preset-card {

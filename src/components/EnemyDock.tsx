@@ -140,9 +140,17 @@ export interface EnemyDockProps {
   selection: Selection;
   onEdit: (updater: ProjectUpdater) => void;
   notify: Notify;
+  /** Lets the app pause global shortcuts while the delete-category confirmation is open. */
+  onConfirmDialogOpenChange?: (open: boolean) => void;
 }
 
-export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps) {
+export function EnemyDock({
+  project,
+  selection,
+  onEdit,
+  notify,
+  onConfirmDialogOpenChange,
+}: EnemyDockProps) {
   const beatIndex =
     selection?.type === 'beat'
       ? project.beats.findIndex((item) => item.id === selection.id)
@@ -186,6 +194,51 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
   const [categoryFormPane, setCategoryFormPane] = useState<string | null>(null);
   const [categoryFormId, setCategoryFormId] = useState<string | null>(null);
   const [categoryName, setCategoryName] = useState('');
+  const [categoryDeleteTarget, setCategoryDeleteTarget] = useState<string | null>(null);
+  const deleteDialogRef = useRef<HTMLDivElement | null>(null);
+  const deletingCategory = categoryDeleteTarget
+    ? project.enemyCategories.find((category) => category.id === categoryDeleteTarget) ?? null
+    : null;
+  const deleteDialogOpen = deletingCategory !== null;
+  useEffect(() => {
+    onConfirmDialogOpenChange?.(deleteDialogOpen);
+    return () => {
+      if (deleteDialogOpen) onConfirmDialogOpenChange?.(false);
+    };
+  }, [deleteDialogOpen, onConfirmDialogOpenChange]);
+  useEffect(() => {
+    if (!deleteDialogOpen) return;
+    const onDialogKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setCategoryDeleteTarget(null);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const dialog = deleteDialogRef.current;
+      if (!dialog) return;
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>('button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])'),
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (!dialog.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', onDialogKeyDown, true);
+    return () => window.removeEventListener('keydown', onDialogKeyDown, true);
+  }, [deleteDialogOpen]);
 
   const panesRef = useRef<HTMLDivElement | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
@@ -708,6 +761,13 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
     setDockHeight(null);
   }
 
+  function confirmDeleteCategory() {
+    if (!deletingCategory) return;
+    onEdit((current) => deleteEnemyCategory(current, deletingCategory.id));
+    notify(tr('已删除类别「{name}」，其预设已移入未分类', { name: deletingCategory.name }));
+    setCategoryDeleteTarget(null);
+  }
+
   return (
     <section
       ref={sectionRef}
@@ -838,47 +898,67 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                         );
                       }
                       return (
-                        <button
+                        <span
                           key={tab === null ? '__uncategorized' : tab}
-                          type="button"
-                          role="tab"
-                          aria-selected={isActive}
-                          className={`category-tab${isActive ? ' is-active' : ''}${tab === null ? ' is-pinned' : ''}`}
-                          data-category-tab={tab === null ? '__uncategorized' : tab}
-                          data-rename-category-id={tab === null ? undefined : tab}
-                          data-rename-pane-id={tab === null ? undefined : pane.id}
-                          draggable={tab !== null}
-                          onDragStart={(event) => {
-                            if (tab !== null) startCategoryDrag(event, tab);
-                          }}
-                          onDragEnd={() => setDraggingCategory(null)}
-                          onClick={() => updatePane(pane.id, { active: tab })}
-                          onDragOver={(event) => {
-                            allowCategoryDrop(event);
-                            allowPresetDrop(event);
-                          }}
-                          onDrop={(event) => {
-                            if (event.dataTransfer.types.includes(PRESET_MIME) || draggingPreset) {
-                              dropPresetOnCategory(event, tab);
-                              return;
-                            }
-                            event.preventDefault();
-                            event.stopPropagation();
-                            const tabId = readDraggedCategory(event);
-                            if (tabId) {
-                              const rect = event.currentTarget.getBoundingClientRect();
-                              const insertAfter = event.clientX >= rect.left + rect.width / 2;
-                              moveCategoryToPane(tabId, pane.id, tabIndex + (insertAfter ? 1 : 0));
-                            }
-                          }}
-                          title={
-                            tab === null
-                              ? tr('未分类')
-                              : tr('拖动标签可排序或停靠分屏，双击重命名')
-                          }
+                          className="category-tab-item"
+                          role="presentation"
                         >
-                          {label}
-                        </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={isActive}
+                            className={`category-tab${isActive ? ' is-active' : ''}${tab === null ? ' is-pinned' : ''}`}
+                            data-category-tab={tab === null ? '__uncategorized' : tab}
+                            data-rename-category-id={tab === null ? undefined : tab}
+                            data-rename-pane-id={tab === null ? undefined : pane.id}
+                            draggable={tab !== null}
+                            onDragStart={(event) => {
+                              if (tab !== null) startCategoryDrag(event, tab);
+                            }}
+                            onDragEnd={() => setDraggingCategory(null)}
+                            onClick={() => updatePane(pane.id, { active: tab })}
+                            onDragOver={(event) => {
+                              allowCategoryDrop(event);
+                              allowPresetDrop(event);
+                            }}
+                            onDrop={(event) => {
+                              if (event.dataTransfer.types.includes(PRESET_MIME) || draggingPreset) {
+                                dropPresetOnCategory(event, tab);
+                                return;
+                              }
+                              event.preventDefault();
+                              event.stopPropagation();
+                              const tabId = readDraggedCategory(event);
+                              if (tabId) {
+                                const rect = event.currentTarget.getBoundingClientRect();
+                                const insertAfter = event.clientX >= rect.left + rect.width / 2;
+                                moveCategoryToPane(tabId, pane.id, tabIndex + (insertAfter ? 1 : 0));
+                              }
+                            }}
+                            title={
+                              tab === null
+                                ? tr('未分类')
+                                : tr('拖动标签可排序或停靠分屏，双击重命名')
+                            }
+                          >
+                            {label}
+                          </button>
+                          {isActive && tab !== null && activeCat && (
+                            <button
+                              type="button"
+                              className="category-tab-delete"
+                              data-delete-category={activeCat.id}
+                              aria-label={tr('删除敌人类别 {name}', { name: activeCat.name })}
+                              title={tr('删除类别')}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setCategoryDeleteTarget(activeCat.id);
+                              }}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </span>
                       );
                     })}
                     <button
@@ -891,22 +971,6 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                       +
                     </button>
                   </div>
-                  {activeCat && !(categoryFormPane === pane.id && categoryFormId === activeCat.id) && (
-                    <div className="category-actions">
-                      <button
-                        type="button"
-                        className="category-action-btn is-danger"
-                        aria-label={tr('删除敌人类别 {name}', { name: activeCat.name })}
-                        title={tr('删除类别（预设移入未分类）')}
-                        onClick={() => {
-                          onEdit((current) => deleteEnemyCategory(current, activeCat.id));
-                          notify(tr('已删除类别「{name}」，其预设已移入未分类', { name: activeCat.name }));
-                        }}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  )}
                 </div>
 
                 <div
@@ -929,13 +993,11 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                   }}
                 >
                   <div className="preset-strip">
-                    {presets.length === 0 ? (
-                      <span className="preset-empty">
-                        {tr('该类别暂无预设；点击小加号添加。')}
-                      </span>
-                    ) : (
-                      <div className="preset-grid">
-                        {presets.map((name) => {
+                    <div className="preset-grid">
+                      {presets.length === 0 && (
+                        <span className="preset-empty">{tr('该类别暂无预设。')}</span>
+                      )}
+                      {presets.map((name) => {
                           const presetTag = targetBeat?.enemies.find(
                             (enemy) => enemy.name.trim().toLowerCase() === name.trim().toLowerCase(),
                           );
@@ -1134,17 +1196,17 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                             </div>
                           );
                         })}
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      className="enemy-add-preset-btn preset-strip-add"
-                      aria-label={tr('添加敌人预设')}
-                      title={tr('添加敌人预设到当前类别')}
-                      onClick={() => createUntitledPreset(pane.id)}
-                    >
-                      +
-                    </button>
+                      <button
+                        type="button"
+                        className="enemy-add-preset-btn preset-add-card"
+                        aria-label={tr('添加预设敌人')}
+                        title={tr('添加敌人预设到当前类别')}
+                        onClick={() => createUntitledPreset(pane.id)}
+                      >
+                        <span className="preset-add-plus" aria-hidden="true">+</span>
+                        <span>{tr('添加预设敌人')}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -1185,6 +1247,64 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
           );
         })}
       </div>
+
+      {deletingCategory && (
+        <div
+          className="modal-backdrop enemy-dialog-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setCategoryDeleteTarget(null);
+          }}
+        >
+          <div
+            ref={deleteDialogRef}
+            className="modal enemy-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-category-dialog-title"
+            aria-describedby="delete-category-dialog-desc"
+            data-confirm-dialog="delete-category"
+          >
+            <div className="modal-head">
+              <div>
+                <h2 id="delete-category-dialog-title">{tr('删除敌人类别？')}</h2>
+                <p className="modal-sub" id="delete-category-dialog-desc">
+                  {tr(
+                    '确定要删除类别「{name}」吗？该类别下的预设会移入「未分类」，所有 Beat 中的敌人不会改变。',
+                    { name: deletingCategory.name },
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="modal-close"
+                aria-label={tr('关闭')}
+                onClick={() => setCategoryDeleteTarget(null)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="modal-foot enemy-dialog-foot">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                data-cancel-delete-category
+                autoFocus
+                onClick={() => setCategoryDeleteTarget(null)}
+              >
+                {tr('取消')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                data-confirm-delete-category
+                onClick={confirmDeleteCategory}
+              >
+                {tr('删除类别')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </section>
   );

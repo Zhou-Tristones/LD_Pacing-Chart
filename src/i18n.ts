@@ -750,6 +750,13 @@ const EN: Record<string, string> = {
   "预设敌人备注": "Preset enemy note",
   "可选：用途、战斗行为、设计备注…": "Optional: purpose, combat behavior, design notes…",
   "拖动调整 {name} 的顺序": "Drag to reorder {name}",
+  "添加预设敌人": "Add preset enemy",
+  "该类别暂无预设。": "No presets in this category yet.",
+  "删除类别": "Delete category",
+  "删除敌人类别？": "Delete enemy category?",
+  "确定要删除类别「{name}」吗？该类别下的预设会移入「未分类」，所有 Beat 中的敌人不会改变。":
+    "Delete category “{name}”? Presets in it will move to Uncategorized. Enemies already added to Beats are unchanged.",
+  "关闭": "Close",
 };
 
 export function translate(language: Language, key: string, vars?: TranslationVars): string {
