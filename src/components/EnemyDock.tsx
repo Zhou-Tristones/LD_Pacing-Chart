@@ -1106,34 +1106,6 @@ export function EnemyDock({
                                   </>
                                 )}
                               </div>
-                              <div className="preset-card-controls">
-                                <button
-                                  type="button"
-                                  className="preset-step-btn"
-                                  disabled={!targetBeat || locked || count <= 0}
-                                  aria-label={tr('从当前 Beat 减少一个 {name}', { name })}
-                                  title={tr('减去一个 {name}', { name })}
-                                  onClick={() => decrementPresetEnemy(name)}
-                                >
-                                  −
-                                </button>
-                                <span
-                                  className={`preset-count${count === 0 ? ' is-zero' : ''}`}
-                                  aria-label={tr('当前 Beat 中的 {name} 数量', { name })}
-                                >
-                                  {count}
-                                </span>
-                                <button
-                                  type="button"
-                                  className="preset-step-btn"
-                                  disabled={!targetBeat || locked}
-                                  aria-label={tr('为当前 Beat 添加一个 {name}', { name })}
-                                  title={tr('添加一个 {name}', { name })}
-                                  onClick={() => addPresetEnemy(name)}
-                                >
-                                  +
-                                </button>
-                              </div>
                               {hasNote && !editingNote && (
                                 <button
                                   type="button"
@@ -1203,6 +1175,34 @@ export function EnemyDock({
                                   </div>
                                 </form>
                               )}
+                              <div className="preset-card-controls">
+                                <button
+                                  type="button"
+                                  className="preset-step-btn"
+                                  disabled={!targetBeat || locked || count <= 0}
+                                  aria-label={tr('从当前 Beat 减少一个 {name}', { name })}
+                                  title={tr('减去一个 {name}', { name })}
+                                  onClick={() => decrementPresetEnemy(name)}
+                                >
+                                  −
+                                </button>
+                                <span
+                                  className={`preset-count${count === 0 ? ' is-zero' : ''}`}
+                                  aria-label={tr('当前 Beat 中的 {name} 数量', { name })}
+                                >
+                                  {count}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="preset-step-btn"
+                                  disabled={!targetBeat || locked}
+                                  aria-label={tr('为当前 Beat 添加一个 {name}', { name })}
+                                  title={tr('添加一个 {name}', { name })}
+                                  onClick={() => addPresetEnemy(name)}
+                                >
+                                  +
+                                </button>
+                              </div>
                             </div>
                           );
                         })}
