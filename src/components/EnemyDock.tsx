@@ -51,9 +51,32 @@ const KIND_LABELS: Record<BeatKind, string> = {
 };
 
 export const ENEMY_DOCK_LAYOUT_KEY = 'pacing-chart:v1:enemy-dock-layout';
+export const ENEMY_DOCK_HEIGHT_KEY = 'pacing-chart:v1:enemy-dock-height';
 const PRESET_MIME = 'application/x-pacing-preset';
 const CATEGORY_MIME = 'application/x-pacing-category';
 const MIN_PANE_SHARE = 0.15;
+const MIN_DOCK_HEIGHT = 64;
+const MAX_DOCK_HEIGHT = 520;
+const DOCK_HEIGHT_STEP = 16;
+
+function readDockHeight(): number | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(ENEMY_DOCK_HEIGHT_KEY);
+    if (!raw) return null;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return null;
+    return Math.round(clamp(value, MIN_DOCK_HEIGHT, MAX_DOCK_HEIGHT));
+  } catch {
+    return null;
+  }
+}
+
+function maxDockHeight(section: HTMLElement | null): number {
+  const stage = section?.closest('.stage') as HTMLElement | null;
+  const stageHeight = stage?.clientHeight ?? window.innerHeight;
+  return Math.max(MIN_DOCK_HEIGHT, Math.min(MAX_DOCK_HEIGHT, Math.floor(stageHeight * 0.6)));
+}
 
 function layoutEquals(a: EnemyDockLayout, b: EnemyDockLayout): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -117,12 +140,41 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
   const [categoryName, setCategoryName] = useState('');
 
   const panesRef = useRef<HTMLDivElement | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const dockResizeRef = useRef<{ startY: number; startHeight: number } | null>(null);
+  const [dockHeight, setDockHeight] = useState<number | null>(() => readDockHeight());
   const resizeRef = useRef<{
     index: number;
     startX: number;
     sizes: number[];
     width: number;
   } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (dockHeight === null) {
+        window.localStorage.removeItem(ENEMY_DOCK_HEIGHT_KEY);
+      } else {
+        window.localStorage.setItem(ENEMY_DOCK_HEIGHT_KEY, String(Math.round(dockHeight)));
+      }
+    } catch {
+      // Preference persistence is best effort.
+    }
+  }, [dockHeight]);
+
+  useEffect(() => {
+    if (dockHeight === null || typeof window === 'undefined') return undefined;
+    const onResize = () => {
+      setDockHeight((previous) => {
+        if (previous === null) return previous;
+        const capped = Math.min(previous, maxDockHeight(sectionRef.current));
+        return capped === previous ? previous : Math.max(MIN_DOCK_HEIGHT, capped);
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [dockHeight === null]);
 
   const categoryById = useMemo(
     () => new Map(project.enemyCategories.map((category) => [category.id, category])),
@@ -345,13 +397,86 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
     });
   }
 
+  function beginDockResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const section = sectionRef.current;
+    if (!section) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const startHeight = section.getBoundingClientRect().height;
+    dockResizeRef.current = { startY: event.clientY, startHeight };
+    setDockHeight(Math.round(startHeight));
+  }
+
+  function moveDockResize(event: ReactPointerEvent<HTMLDivElement>) {
+    const state = dockResizeRef.current;
+    if (!state) return;
+    event.preventDefault();
+    const max = maxDockHeight(sectionRef.current);
+    const next = clamp(
+      state.startHeight + (state.startY - event.clientY),
+      MIN_DOCK_HEIGHT,
+      max,
+    );
+    setDockHeight(Math.round(next));
+  }
+
+  function endDockResize(event: ReactPointerEvent<HTMLDivElement>) {
+    dockResizeRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function keyboardDockResize(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setDockHeight(null);
+      return;
+    }
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const current = sectionRef.current?.getBoundingClientRect().height ?? MIN_DOCK_HEIGHT;
+    const max = maxDockHeight(sectionRef.current);
+    const next = clamp(
+      current + (event.key === 'ArrowUp' ? DOCK_HEIGHT_STEP : -DOCK_HEIGHT_STEP),
+      MIN_DOCK_HEIGHT,
+      max,
+    );
+    setDockHeight(Math.round(next));
+  }
+
+  function resetDockHeight() {
+    dockResizeRef.current = null;
+    setDockHeight(null);
+  }
+
   return (
     <section
+      ref={sectionRef}
       className={`enemy-dock enemy-category-dock${locked ? ' is-locked' : ''}${targetBeat ? '' : ' is-inactive'}`}
       aria-labelledby="enemy-dock-title"
       data-enemy-dock-for={beat?.id}
       data-enemy-dock-status={targetBeat ? 'ready' : pending ? 'pending' : locked ? 'locked' : 'no-beat'}
+      style={dockHeight === null ? undefined : { height: `${dockHeight}px`, maxHeight: '60%' }}
     >
+      <div
+        className="enemy-dock-resize"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label={tr('调整敌人面板高度')}
+        aria-valuemin={MIN_DOCK_HEIGHT}
+        aria-valuemax={MAX_DOCK_HEIGHT}
+        aria-valuenow={dockHeight === null ? undefined : dockHeight}
+        tabIndex={0}
+        title={tr('拖动调整面板高度，双击重置')}
+        onPointerDown={beginDockResize}
+        onPointerMove={moveDockResize}
+        onPointerUp={endDockResize}
+        onPointerCancel={endDockResize}
+        onDoubleClick={resetDockHeight}
+        onKeyDown={keyboardDockResize}
+      />
       <div className="enemy-dock-head">
         <span className="enemy-dock-kicker">ENEMY PALETTE</span>
         <h2 id="enemy-dock-title">{tr('添加敌人')}</h2>
