@@ -94,7 +94,7 @@ function nextUntitledName(base: string, taken: Iterable<string>): string {
   }
 }
 
-function ActionIcon({ name }: { name: 'rename' | 'note' | 'trash' | 'check' | 'close' }) {
+function ActionIcon({ name }: { name: 'note' | 'trash' | 'check' | 'close' }) {
   return (
     <svg
       viewBox="0 0 16 16"
@@ -108,7 +108,6 @@ function ActionIcon({ name }: { name: 'rename' | 'note' | 'trash' | 'check' | 'c
       aria-hidden="true"
       focusable="false"
     >
-      {name === 'rename' && <path d="M10.6 2.7l2.7 2.7-7.4 7.4-3.3.6.6-3.3 7.4-7.4z" />}
       {name === 'note' && <path d="M3.5 3.5h9v9h-9zM5.5 6h5M5.5 8h5M5.5 10h3" />}
       {name === 'trash' && <path d="M3 4.5h10M6.2 4.5V3h3.6v1.5M4.5 4.5l.6 8.2h5.8l.6-8.2M6.7 7v3.4M9.3 7v3.4" />}
       {name === 'check' && <path d="M3 8.4l3.1 3.1L13 4.5" />}
@@ -185,6 +184,37 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
     sizes: number[];
     width: number;
   } | null>(null);
+  const renameClickRef = useRef<
+    | { kind: 'category'; paneId: string; categoryId: string; time: number; x: number; y: number }
+    | { kind: 'preset'; name: string; time: number; x: number; y: number }
+    | { kind: 'none'; time: number; x: number; y: number }
+    | null
+  >(null);
+  const renameSuppressClickRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const categoryNameInputRef = useRef<HTMLInputElement | null>(null);
+  const presetNameInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!categoryFormId) return;
+    const focusName = () => {
+      categoryNameInputRef.current?.focus();
+      categoryNameInputRef.current?.select();
+    };
+    focusName();
+    const frame = window.requestAnimationFrame(focusName);
+    return () => window.cancelAnimationFrame(frame);
+  }, [categoryFormId]);
+
+  useEffect(() => {
+    if (!editingPresetName) return;
+    const focusName = () => {
+      presetNameInputRef.current?.focus();
+      presetNameInputRef.current?.select();
+    };
+    focusName();
+    const frame = window.requestAnimationFrame(focusName);
+    return () => window.cancelAnimationFrame(frame);
+  }, [editingPresetName]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -308,6 +338,81 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
     setEditingPresetName(name);
     setPresetNameDraft(name);
   }
+
+  useEffect(() => {
+    // Tab switches can change the dock height between the two clicks. Track the
+    // first pointerdown at document level so the second click still renames the
+    // originally pressed tab (and never activates a control that moved under it).
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      const target = event.target instanceof Element ? event.target : null;
+      const previous = renameClickRef.current;
+      if (
+        previous &&
+        performance.now() - previous.time <= 350 &&
+        Math.hypot(event.clientX - previous.x, event.clientY - previous.y) <= 8
+      ) {
+        renameClickRef.current = null;
+        renameSuppressClickRef.current = {
+          time: performance.now(),
+          x: event.clientX,
+          y: event.clientY,
+        };
+        event.preventDefault();
+        event.stopPropagation();
+        if (previous.kind === 'category') {
+          const category = categoryById.get(previous.categoryId);
+          if (category) openRenameCategory(previous.paneId, category);
+        } else if (previous.kind === 'preset') {
+          startRenamePreset(previous.name);
+        }
+        return;
+      }
+      const categoryElement = target?.closest<HTMLElement>('[data-category-tab]');
+      const presetElement = target?.closest<HTMLElement>('[data-rename-preset]');
+      if (
+        categoryElement?.dataset.renameCategoryId &&
+        categoryElement.dataset.renamePaneId
+      ) {
+        renameClickRef.current = {
+          kind: 'category',
+          paneId: categoryElement.dataset.renamePaneId,
+          categoryId: categoryElement.dataset.renameCategoryId,
+          time: performance.now(),
+          x: event.clientX,
+          y: event.clientY,
+        };
+      } else if (categoryElement) {
+        renameClickRef.current = { kind: 'none', time: performance.now(), x: event.clientX, y: event.clientY };
+      } else if (presetElement?.dataset.renamePreset) {
+        renameClickRef.current = {
+          kind: 'preset',
+          name: presetElement.dataset.renamePreset,
+          time: performance.now(),
+          x: event.clientX,
+          y: event.clientY,
+        };
+      } else {
+        renameClickRef.current = null;
+      }
+    };
+    const handleClick = (event: MouseEvent) => {
+      const pending = renameSuppressClickRef.current;
+      if (!pending) return;
+      renameSuppressClickRef.current = null;
+      const recent = performance.now() - pending.time <= 500;
+      const sameSpot = Math.hypot(event.clientX - pending.x, event.clientY - pending.y) <= 12;
+      if (!recent || !sameSpot) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    document.addEventListener('click', handleClick, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+      document.removeEventListener('click', handleClick, true);
+    };
+  }, [categoryById]);
 
   function cancelRenamePreset() {
     setEditingPresetName(null);
@@ -622,6 +727,8 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                           aria-selected={isActive}
                           className={`category-tab${isActive ? ' is-active' : ''}${tab === null ? ' is-pinned' : ''}`}
                           data-category-tab={tab === null ? '__uncategorized' : tab}
+                          data-rename-category-id={tab === null ? undefined : tab}
+                          data-rename-pane-id={tab === null ? undefined : pane.id}
                           draggable={tab !== null}
                           onDragStart={(event) => {
                             if (tab !== null) startCategoryDrag(event, tab);
@@ -646,7 +753,11 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                               moveCategoryToPane(tabId, pane.id, tabIndex + (insertAfter ? 1 : 0));
                             }
                           }}
-                          title={tab === null ? tr('未分类') : tr('拖动标签可排序或停靠分屏')}
+                          title={
+                            tab === null
+                              ? tr('未分类')
+                              : tr('拖动标签可排序或停靠分屏，双击重命名')
+                          }
                         >
                           {label}
                         </button>
@@ -664,15 +775,6 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                   </div>
                   {activeCat && (
                     <div className="category-actions">
-                      <button
-                        type="button"
-                        className="category-action-btn"
-                        aria-label={tr('重命名敌人类别 {name}', { name: activeCat.name })}
-                        title={tr('重命名类别')}
-                        onClick={() => openRenameCategory(pane.id, activeCat)}
-                      >
-                        ✎
-                      </button>
                       <button
                         type="button"
                         className="category-action-btn is-danger"
@@ -704,6 +806,7 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                     }}
                   >
                     <input
+                      ref={categoryNameInputRef}
                       type="text"
                       className="field-input"
                       value={categoryName}
@@ -793,6 +896,7 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                                     }}
                                   >
                                     <input
+                                      ref={presetNameInputRef}
                                       type="text"
                                       className="preset-name-input"
                                       value={presetNameDraft}
@@ -823,17 +927,14 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                                   </form>
                                 ) : (
                                   <>
-                                    <span className="preset-name" title={name}>{name}</span>
+                                    <span
+                                      className="preset-name"
+                                      title={tr('{name}（双击重命名）', { name })}
+                                      data-rename-preset={name}
+                                    >
+                                      {name}
+                                    </span>
                                     <div className="preset-card-actions">
-                                      <button
-                                        type="button"
-                                        className="preset-icon-btn"
-                                        aria-label={tr('重命名预设 {name}', { name })}
-                                        title={tr('重命名预设 {name}', { name })}
-                                        onClick={() => startRenamePreset(name)}
-                                      >
-                                        <ActionIcon name="rename" />
-                                      </button>
                                       <button
                                         type="button"
                                         className={`preset-icon-btn preset-note-btn${hasNote ? ' has-note' : ''}`}

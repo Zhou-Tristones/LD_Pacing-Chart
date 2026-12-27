@@ -732,6 +732,9 @@ const EN: Record<string, string> = {
   "拖动调整宽度，双击重置": "Drag to resize; double-click to reset",
   "调整敌人面板高度": "Resize enemy palette height",
   "拖动调整面板高度，双击重置": "Drag to resize the palette height; double-click to reset",
+  "拖动标签可排序或停靠分屏，双击重命名":
+    "Drag to reorder or dock into panes; double-click to rename",
+  "{name}（双击重命名）": "{name} (double-click to rename)",
   // Enemy preset cards and notes.
   "未命名类别": "Untitled category",
   "未命名敌人": "Untitled enemy",
