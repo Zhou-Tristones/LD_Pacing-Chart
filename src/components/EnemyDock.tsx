@@ -993,7 +993,21 @@ export function EnemyDock({ project, selection, onEdit, notify }: EnemyDockProps
                                   title={note}
                                   onClick={() => startEditNote(name)}
                                 >
-                                  {note}
+                                  <svg
+                                    className="preset-note-info"
+                                    viewBox="0 0 16 16"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="1.4"
+                                    strokeLinecap="round"
+                                    aria-hidden="true"
+                                    focusable="false"
+                                  >
+                                    <circle cx="8" cy="8" r="6" />
+                                    <path d="M8 7.3v3.8" />
+                                    <circle cx="8" cy="5.1" r="0.7" fill="currentColor" stroke="none" />
+                                  </svg>
+                                  <span className="preset-note-preview-text">{note}</span>
                                 </button>
                               )}
                               {editingNote && (
