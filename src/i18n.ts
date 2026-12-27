@@ -730,6 +730,8 @@ const EN: Record<string, string> = {
   "调整关卡大纲宽度": "Resize Level Outline",
   "调整属性面板宽度": "Resize Properties panel",
   "拖动调整宽度，双击重置": "Drag to resize; double-click to reset",
+  "调整敌人面板高度": "Resize enemy palette height",
+  "拖动调整面板高度，双击重置": "Drag to resize the palette height; double-click to reset",
 };
 
 export function translate(language: Language, key: string, vars?: TranslationVars): string {
