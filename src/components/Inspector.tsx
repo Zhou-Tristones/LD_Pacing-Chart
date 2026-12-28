@@ -3,7 +3,7 @@ import type {
   FocusEvent as ReactFocusEvent,
   KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
-import { formatTime, parseTime } from '../format';
+import { formatTime, formatTimeSpan, parseTime } from '../format';
 import { displayMetricLabel, getActiveLanguage, tr, type Language } from '../i18n';
 import {
   BEAT_PRESETS,
@@ -941,7 +941,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
       <div className="duration-field">
         <span className="field-label">{tr("持续时间")}</span>
         <DraftInput
-          value={formatTime(beat.endMs - beat.startMs)}
+          value={formatTimeSpan(beat.startMs, beat.endMs)}
           onCommit={commitDuration}
           onBegin={() => edit.begin()}
           onEnd={() => edit.end()}
@@ -1278,7 +1278,7 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
       <div className="duration-field">
         <span className="field-label">{tr("持续时间")}</span>
         <DraftInput
-          value={formatTime(env.endMs - env.startMs)}
+          value={formatTimeSpan(env.startMs, env.endMs)}
           onCommit={commitDuration}
           onBegin={() => edit.begin()}
           onEnd={() => edit.end()}

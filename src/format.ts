@@ -2,12 +2,30 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-/** Chart-style time used everywhere, e.g. 528000ms → 8'48". Rounded to whole seconds. */
-export function formatTime(ms: number): string {
-  const totalSec = Math.max(0, Math.round(ms / 1000));
+/** Whole-second timestamp used by the chart-style display (negative values clamp to 0). */
+function displaySeconds(ms: number): number {
+  return Math.max(0, Math.round(ms / 1000));
+}
+
+function formatSeconds(totalSec: number): string {
   const min = Math.floor(totalSec / 60);
   const sec = totalSec % 60;
   return `${min}'${String(sec).padStart(2, '0')}"`;
+}
+
+/** Chart-style time used everywhere, e.g. 528000ms → 8'48". Rounded to whole seconds. */
+export function formatTime(ms: number): string {
+  return formatSeconds(displaySeconds(ms));
+}
+
+/**
+ * Displayed span between two timestamps. Both endpoints are rounded to whole
+ * seconds first, exactly as they are shown in the start / end time fields, so
+ * on screen 持续时间 always equals 结束时间 − 开始时间 even when the stored
+ * millisecond timestamps are not whole seconds.
+ */
+export function formatTimeSpan(startMs: number, endMs: number): string {
+  return formatSeconds(Math.max(0, displaySeconds(endMs) - displaySeconds(startMs)));
 }
 
 /** Total level duration in the same chart style as every other time. */

@@ -3,6 +3,7 @@ import {
   clamp,
   formatDuration,
   formatTime,
+  formatTimeSpan,
   parseTime,
   sanitizeFilename,
 } from './format';
@@ -29,6 +30,43 @@ describe('format helpers', () => {
     expect(formatTime(528000)).toBe("8'48\"");
     expect(formatTime(0)).toBe("0'00\"");
     expect(formatDuration(528000)).toBe(formatTime(528000));
+  });
+
+  it('derives a displayed span from the rounded endpoints so start, end and duration agree on screen', () => {
+    // Reported case: start 2'43.252" – end 2'43.7" is shown as 2'43" – 2'44", so the span must read 0'01".
+    expect(formatTime(163252)).toBe("2'43\"");
+    expect(formatTime(163700)).toBe("2'44\"");
+    expect(formatTimeSpan(163252, 163700)).toBe("0'01\"");
+    // Sample Beat 5: 1'47.883" – 2'08.432" is shown as 1'48" – 2'08", so the span is 0'20" (not 21s from the raw diff).
+    expect(formatTime(107883)).toBe("1'48\"");
+    expect(formatTime(128432)).toBe("2'08\"");
+    expect(formatTimeSpan(107883, 128432)).toBe("0'20\"");
+    // Sample Beat 8: 3'07.797" – 3'45.470" is shown as 3'08" – 3'45", so the span is 0'37".
+    expect(formatTimeSpan(187797, 225470)).toBe("0'37\"");
+  });
+
+  it('keeps displayed span arithmetic consistent across minutes, half-second rounding and invalid ranges', () => {
+    const spanSeconds = (startMs: number, endMs: number) =>
+      formatTimeSpan(startMs, endMs).split("'").reduce((min, rest) => min * 60 + Number(rest.replace('"', '')), 0);
+    const cases: Array<[number, number]> = [
+      [0, 0],
+      [0, 5500],
+      [5500, 10000],
+      [42811, 70210],
+      [119500, 120500],
+      [163499, 163500],
+      [163500, 163600],
+      [163200, 163700],
+      [243165, 340774],
+      [510306, 528000],
+    ];
+    for (const [startMs, endMs] of cases) {
+      const startSec = Number(formatTime(startMs).split("'")[0]) * 60 + Number(formatTime(startMs).split("'")[1].replace('"', ''));
+      const endSec = Number(formatTime(endMs).split("'")[0]) * 60 + Number(formatTime(endMs).split("'")[1].replace('"', ''));
+      expect(spanSeconds(startMs, endMs)).toBe(Math.max(0, endSec - startSec));
+    }
+    expect(formatTimeSpan(5000, 4000)).toBe("0'00\"");
+    expect(formatTimeSpan(-2000, 4000)).toBe(formatTime(4000));
   });
 
   it('parses the supported time notations', () => {
