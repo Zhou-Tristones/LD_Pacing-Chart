@@ -26,7 +26,7 @@ describe('project import validation', () => {
       beats: [{ startMs: 0, endMs: 10000 }],
       environments: [{ startMs: 0, endMs: 10000 }],
     });
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
     expect(parsed.title).toBe('未命名关卡');
     expect(parsed.beats[0]).toMatchObject({
       startMs: 0,
@@ -114,7 +114,7 @@ describe('project import validation', () => {
     legacy.tension.strokeWidth = 16;
     legacy.tension.pointRadius = 20;
     const migrated = parseProject(legacy);
-    expect(migrated.version).toBe(15);
+    expect(migrated.version).toBe(16);
     expect(migrated.tension.strokeWidth).toBe(10);
     expect(migrated.tension.pointRadius).toBe(12);
 
@@ -193,7 +193,8 @@ describe('project import validation', () => {
   });
 
   it('rejects unsupported versions and malformed roots', () => {
-    expectInvalid((d) => { d.version = 16; });
+    expectInvalid((d) => { d.version = 17; });
+    expectInvalid((d) => { d.version = 0; });
     expectInvalid((d) => { d.version = '2'; });
     expectInvalid((d) => { d.durationMs = 0; });
     expectInvalid((d) => { d.beats = []; });
@@ -206,7 +207,7 @@ describe('project import validation', () => {
       legacy.version = version;
       legacy.display.showAxes = version === 3 ? false : true;
       const parsed = parseProject(legacy);
-      expect(parsed.version).toBe(15);
+      expect(parsed.version).toBe(16);
       expect('showAxes' in parsed.display).toBe(false);
       expect(parsed.display).toEqual({
         showTitle: false,
@@ -223,7 +224,7 @@ describe('project import validation', () => {
       environments: [{ startMs: 0, endMs: 10000 }],
       display: { showAxes: false },
     });
-    expect(minimal.version).toBe(15);
+    expect(minimal.version).toBe(16);
     expect('showAxes' in minimal.display).toBe(false);
     expect(minimal.display.showMinuteGrid).toBe(true);
     expect(minimal.display.showMetricScale).toBe(true);
@@ -234,12 +235,12 @@ describe('project import validation', () => {
     legacy.version = 4;
     delete legacy.display.showMetricScale;
     const parsed = parseProject(legacy);
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
     expect(parsed.display.showMetricScale).toBe(true);
 
     legacy.display.showMetricScale = false;
     const parsedOff = parseProject(legacy);
-    expect(parsedOff.version).toBe(15);
+    expect(parsedOff.version).toBe(16);
     expect(parsedOff.display.showMetricScale).toBe(false);
 
     const minimal = parseProject({
@@ -256,7 +257,7 @@ describe('project import validation', () => {
     legacy.version = 5;
     delete legacy.enemyPresets;
     const parsed = parseProject(legacy);
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
     expect(parsed.enemyPresets).toEqual(['MELEE', 'RANGE', 'MID-BOSS', 'SNIPER', 'BOSS']);
 
     const minimal = parseProject({
@@ -288,14 +289,14 @@ describe('project import validation', () => {
     draft.tension.points[1].event = '  首次   遭遇精英敌人  ';
     draft.tension.points[2].event = '   ';
     const parsed = parseProject(draft);
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
     expect(parsed.tension.points[1].event).toBe('首次 遭遇精英敌人');
     expect('event' in parsed.tension.points[2]).toBe(false);
 
     const older = clone(makeSampleProject()) as Record<string, any>;
     older.version = 6;
     const migrated = parseProject(older);
-    expect(migrated.version).toBe(15);
+    expect(migrated.version).toBe(16);
     expect(migrated.tension.points.every((p) => !('event' in p))).toBe(true);
   });
 
@@ -321,7 +322,7 @@ describe('project import validation', () => {
     older.version = 7;
     older.beats[0].kind = 'undecided';
     const migrated = parseProject(older);
-    expect(migrated.version).toBe(15);
+    expect(migrated.version).toBe(16);
     expect(migrated.beats[0].kind).toBe('undecided');
   });
 
@@ -330,7 +331,7 @@ describe('project import validation', () => {
     older.version = 8;
     delete older.environments[1].kind;
     const parsed = parseProject(older);
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
     expect(parsed.environments[1].kind).toBe('environment');
     expect(parsed.environments[1].color).toBeTruthy();
   });
@@ -341,7 +342,7 @@ describe('project import validation', () => {
     draft.environments[1].color = '#123456';
     draft.environments[1].label = '';
     const parsed = parseProject(draft);
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
     expect(parsed.environments[1].kind).toBe('undecided');
     expect(parsed.environments[1].label).toBe('');
     expect('color' in parsed.environments[1]).toBe(false);
@@ -363,7 +364,7 @@ describe('project import validation', () => {
     draft.version = 9;
     draft.environments[1].note = '  洞穴细节  ';
     const parsed = parseProject(draft);
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
     expect(parsed.environments[1].note).toBe('  洞穴细节  ');
     expect(parsed.environments[0].note).toBeUndefined();
 
@@ -407,7 +408,7 @@ describe('project import validation', () => {
     draft.version = 12;
     draft.tension.points[0].label = '  Boss   登场  ';
     const parsed = parseProject(draft);
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
     expect(parsed.tension.points[0].label).toBe('Boss 登场');
 
     const blankLabel = clone(makeSampleProject()) as Record<string, any>;
@@ -417,7 +418,7 @@ describe('project import validation', () => {
     const older = clone(makeSampleProject()) as Record<string, any>;
     older.version = 12;
     const migrated = parseProject(older);
-    expect(migrated.version).toBe(15);
+    expect(migrated.version).toBe(16);
     expect('label' in migrated.tension.points[0]).toBe(false);
 
     const current = clone(makeSampleProject());
@@ -448,7 +449,7 @@ describe('project import validation', () => {
     draft.version = 10;
     draft.beats[1].locked = true;
     draft.beats[2].locked = false;
-    draft.tension.points.find((point: Record<string, any>) => point.t === 4566).ownerBeatId = 'beat-1';
+    draft.tension.points.find((point: Record<string, any>) => point.t === 5000).ownerBeatId = 'beat-1';
     draft.tension.points.find((point: Record<string, any>) => point.t === 0).ownerBeatId = 'missing-beat';
     draft.tension.points.push({
       id: 'pt-boundary',
@@ -458,12 +459,12 @@ describe('project import validation', () => {
     });
 
     const parsed = parseProject(draft);
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
     expect(parsed.beats[1].locked).toBe(true);
     expect(parsed.beats[2].locked).toBeUndefined();
     const boundary = parsed.tension.points.find((point) => point.t === draft.beats[1].startMs)!;
     expect(boundary.ownerBeatId).toBe(draft.beats[1].id);
-    expect(parsed.tension.points.find((point) => point.t === 4566)!.ownerBeatId).toBeUndefined();
+    expect(parsed.tension.points.find((point) => point.t === 5000)!.ownerBeatId).toBeUndefined();
     expect(parsed.tension.points.find((point) => point.t === 0)!.ownerBeatId).toBeUndefined();
   });
 
@@ -478,7 +479,7 @@ describe('project import validation', () => {
     legacy.version = 11;
     delete legacy.snapMs;
     const parsed = parseProject(legacy);
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
     expect(parsed.snapMs).toBe(1000);
 
     for (const step of [1000, 5000, 10000, 30000, 60000]) {
@@ -508,7 +509,7 @@ describe('project import validation', () => {
     delete legacy.enemyCategories;
     delete legacy.enemyPresetCategories;
     const parsedLegacy = parseProject(legacy);
-    expect(parsedLegacy.version).toBe(15);
+    expect(parsedLegacy.version).toBe(16);
     expect(parsedLegacy.enemyCategories).toEqual([]);
     expect(parsedLegacy.enemyPresetCategories).toEqual({});
 
@@ -542,7 +543,7 @@ describe('project import validation', () => {
     legacy.version = 14;
     delete legacy.enemyPresetNotes;
     const parsedLegacy = parseProject(legacy);
-    expect(parsedLegacy.version).toBe(15);
+    expect(parsedLegacy.version).toBe(16);
     expect(parsedLegacy.enemyPresetNotes).toEqual({});
 
     const withNotes = clone(makeSampleProject()) as Record<string, any>;
@@ -558,5 +559,78 @@ describe('project import validation', () => {
     expectInvalid((d) => { d.enemyPresetNotes = []; });
     expectInvalid((d) => { d.enemyPresetNotes = { MELEE: 1 }; });
     expectInvalid((d) => { d.enemyPresetNotes = { MELEE: 'a'.repeat(501) }; });
+  });
+
+  it('rejects non-whole-second timestamps in version 16 files', () => {
+    expectInvalid((d) => {
+      d.durationMs = 528500;
+      d.beats[d.beats.length - 1].endMs = 528500;
+    });
+    expectInvalid((d) => { d.beats[0].endMs = 43100; d.beats[1].startMs = 43100; });
+    expectInvalid((d) => { d.beats[0].endMs = 43000; d.beats[1].startMs = 43100; });
+    expectInvalid((d) => { d.environments[0].endMs = 49500; d.environments[1].startMs = 49500; });
+    expectInvalid((d) => { d.tension.points[0].t = 500; });
+  });
+
+  it('migrates version 15 millisecond timings onto whole seconds with contiguous segments', () => {
+    const legacy: Record<string, any> = {
+      version: 15,
+      durationMs: 10000,
+      beats: [
+        { id: 'b1', startMs: 0, endMs: 3210, kind: 'combat', label: '', labelLayout: 'auto', enemies: [] },
+        { id: 'b2', startMs: 3210, endMs: 6900, kind: 'traversal', label: '', labelLayout: 'auto', enemies: [] },
+        { id: 'b3', startMs: 6900, endMs: 10000, kind: 'traversal', label: '', labelLayout: 'auto', enemies: [] },
+      ],
+      environments: [
+        { id: 'e1', startMs: 0, endMs: 4990, kind: 'environment', label: '', color: '#dbe2ea' },
+        { id: 'e2', startMs: 4990, endMs: 10000, kind: 'environment', label: '', color: '#dbe2ea' },
+      ],
+      tension: {
+        points: [
+          { id: 'p1', t: 0, v: 1 },
+          { id: 'p2', t: 2100, v: 2 },
+          { id: 'p3', t: 2600, v: 3 },
+          { id: 'p4', t: 10000, v: 0 },
+        ],
+      },
+    };
+    const parsed = parseProject(legacy);
+    expect(parsed.version).toBe(16);
+    expect(parsed.beats.map((b) => [b.startMs, b.endMs])).toEqual([[0, 3000], [3000, 7000], [7000, 10000]]);
+    expect(parsed.environments.map((e) => [e.startMs, e.endMs])).toEqual([[0, 5000], [5000, 10000]]);
+    expect(parsed.tension.points.map((p) => p.t)).toEqual([0, 2000, 3000, 10000]);
+  });
+
+  it('extends the timeline when rounding legacy boundaries would collapse two segments into one second', () => {
+    const legacy: Record<string, any> = {
+      version: 15,
+      durationMs: 2000,
+      beats: [
+        { id: 'b1', startMs: 0, endMs: 700, kind: 'traversal', label: '', labelLayout: 'auto', enemies: [] },
+        { id: 'b2', startMs: 700, endMs: 1400, kind: 'combat', label: '', labelLayout: 'auto', enemies: [] },
+        { id: 'b3', startMs: 1400, endMs: 2000, kind: 'traversal', label: '', labelLayout: 'auto', enemies: [] },
+      ],
+      environments: [
+        { id: 'e1', startMs: 0, endMs: 2000, kind: 'environment', label: '', color: '#dbe2ea' },
+      ],
+    };
+    const parsed = parseProject(legacy);
+    expect(parsed.version).toBe(16);
+    expect(parsed.durationMs).toBe(3000);
+    expect(parsed.beats.map((b) => [b.startMs, b.endMs])).toEqual([[0, 1000], [1000, 2000], [2000, 3000]]);
+    expect(parsed.environments.map((e) => [e.startMs, e.endMs])).toEqual([[0, 3000]]);
+  });
+
+  it('subsamples crowded legacy control points so each keeps a whole-second gap', () => {
+    const legacy = clone(makeSampleProject()) as Record<string, any>;
+    legacy.version = 15;
+    legacy.durationMs = 2000;
+    legacy.beats = [{ id: 'b1', startMs: 0, endMs: 2000, kind: 'traversal', label: '', labelLayout: 'auto', enemies: [] }];
+    legacy.environments = [{ id: 'e1', startMs: 0, endMs: 2000, kind: 'environment', label: '', color: '#dbe2ea' }];
+    legacy.tension.points = Array.from({ length: 6 }, (_, i) => ({ id: `p${i}`, t: i * 200, v: i }));
+    const parsed = parseProject(legacy);
+    expect(parsed.durationMs).toBe(2000);
+    expect(parsed.tension.points.map((p) => p.id)).toEqual(['p0', 'p3', 'p5']);
+    expect(parsed.tension.points.map((p) => p.t)).toEqual([0, 1000, 2000]);
   });
 });

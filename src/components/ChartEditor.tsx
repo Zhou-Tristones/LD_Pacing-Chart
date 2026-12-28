@@ -762,7 +762,7 @@ export function ChartEditor({
     }
     const result = addTensionPoint(project, timeMs, v);
     if (!result) {
-      notify(t('控制点太密了：与相邻点至少间隔 0.1 秒'), 'error');
+      notify(t('控制点太密了：与相邻点至少间隔 1 秒'), 'error');
       return;
     }
     onEdit(result.project);

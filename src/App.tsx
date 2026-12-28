@@ -32,7 +32,7 @@ import {
 } from './desktop/api';
 import { parsePchartText } from './desktop/pchart';
 import { downloadBlob } from './export';
-import { clamp, formatTime, sanitizeFilename } from './format';
+import { clamp, formatTime, roundToSecondsMs, sanitizeFilename } from './format';
 import { formatTensionValue } from './tension';
 import { applyTheme, loadTheme, nextTheme, persistTheme, type Theme } from './theme';
 import {
@@ -1264,14 +1264,9 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
         notify(t('该区间已锁定，请先解锁后再拆分'), 'error');
         return;
       }
-      const result = splitBeat(project, sel.id, Math.round((beat.startMs + beat.endMs) / 2));
+      const result = splitBeat(project, sel.id, roundToSecondsMs((beat.startMs + beat.endMs) / 2));
       if (!result) {
-        notify(
-          beat.kind === 'undecided'
-            ? t('区间太短，无法在中点拆分（每段至少 1 毫秒）')
-            : t('区间太短，无法在中点拆分（每段至少 0.25 秒）'),
-          'error',
-        );
+        notify(t('区间太短，无法在中点拆分（每段至少 1 秒）'), 'error');
         return;
       }
       applyImmediate(() => result.project);
@@ -1281,9 +1276,9 @@ export default function App({ initialTheme }: { initialTheme?: Theme } = {}) {
     if (sel.type === 'env') {
       const env = project.environments.find((item) => item.id === sel.id);
       if (!env) return;
-      const result = splitEnv(project, sel.id, Math.round((env.startMs + env.endMs) / 2));
+      const result = splitEnv(project, sel.id, roundToSecondsMs((env.startMs + env.endMs) / 2));
       if (!result) {
-        notify(t('环境段太短，无法在中点拆分（每段至少 0.25 秒）'), 'error');
+        notify(t('环境段太短，无法在中点拆分（每段至少 1 秒）'), 'error');
         return;
       }
       applyImmediate(() => result.project);

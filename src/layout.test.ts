@@ -100,13 +100,13 @@ describe('chart layout', () => {
   it('resolves beat and environment indices at boundaries', () => {
     const project = makeSampleProject();
     expect(findBeatIndexAt(project.beats, 0)).toBe(0);
-    expect(findBeatIndexAt(project.beats, 42810)).toBe(0);
-    expect(findBeatIndexAt(project.beats, 42811)).toBe(1);
+    expect(findBeatIndexAt(project.beats, 42999)).toBe(0);
+    expect(findBeatIndexAt(project.beats, 43000)).toBe(1);
     expect(findBeatIndexAt(project.beats, 528000)).toBe(12);
     expect(findBeatIndexAt(project.beats, 999999)).toBe(12);
     expect(findBeatIndexAt(project.beats, -1)).toBe(-1);
-    expect(findEnvIndexAt(project.environments, 49089)).toBe(0);
-    expect(findEnvIndexAt(project.environments, 49090)).toBe(1);
+    expect(findEnvIndexAt(project.environments, 48999)).toBe(0);
+    expect(findEnvIndexAt(project.environments, 49000)).toBe(1);
     expect(findEnvIndexAt(project.environments, 528000)).toBe(3);
     expect(findEnvIndexAt([], 0)).toBe(-1);
   });
@@ -167,7 +167,7 @@ describe('chart layout', () => {
 
   it('lists each unique environment boundary once in time order', () => {
     expect(environmentBoundaryTimes(makeSampleProject().environments)).toEqual([
-      0, 49090, 163252, 358469, 528000,
+      0, 49000, 163000, 358000, 528000,
     ]);
     expect(environmentBoundaryTimes([])).toEqual([]);
   });

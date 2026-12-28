@@ -94,9 +94,10 @@ export const ENV_PROJECTION_MARKER_HALF_WIDTH = 4;
 export const ENV_PROJECTION_MARKER_HEIGHT = 7;
 export const ENV_PROJECTION_MARKER_OPACITY = 0.9;
 
-export const MIN_BEAT_MS = 250;
-export const MIN_ENV_MS = 250;
-export const MIN_POINT_GAP_MS = 100;
+/** Smallest time unit is one second: every stored timestamp lives on this grid. */
+export const MIN_BEAT_MS = 1000;
+export const MIN_ENV_MS = 1000;
+export const MIN_POINT_GAP_MS = 1000;
 export const MIN_DURATION_MS = 1000;
 export const MINUTE_MS = 60_000;
 

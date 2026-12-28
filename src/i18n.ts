@@ -117,9 +117,8 @@ const EN: Record<string, string> = {
   '该区间已锁定，请先解锁后再删除': 'This range is locked. Unlock it before deleting.',
   '该控制点所属区间已锁定，请先解锁后再删除': 'This control point belongs to a locked range. Unlock it before deleting.',
   '该区间已锁定，请先解锁后再拆分': 'This range is locked. Unlock it before splitting.',
-  '区间太短，无法在中点拆分（每段至少 1 毫秒）': 'Range too short to split at the midpoint (each part must be at least 1 ms)',
-  '区间太短，无法在中点拆分（每段至少 0.25 秒）': 'Range too short to split at the midpoint (each part must be at least 0.25 s)',
-  '环境段太短，无法在中点拆分（每段至少 0.25 秒）': 'Environment too short to split at the midpoint (each part must be at least 0.25 s)',
+  '区间太短，无法在中点拆分（每段至少 1 秒）': 'Range too short to split at the midpoint (each part must be at least 1 s)',
+  '环境段太短，无法在中点拆分（每段至少 1 秒）': 'Environment too short to split at the midpoint (each part must be at least 1 s)',
   '图表编辑区': 'Chart editing area',
   '视口': 'Viewport',
   '点击分段、环境带或圆点进行编辑': 'Click a segment, environment band, or control point to edit',
@@ -219,9 +218,9 @@ const EN: Record<string, string> = {
   '修改结束时间失败': 'Failed to change end time',
   '持续时间格式无效，例如 0\'27"': 'Invalid duration format, e.g. 0\'27"',
   '持续时间过短：待定区间最短为 0 秒': 'Duration too short: a pending range can be 0 seconds',
-  '持续时间过短：每个区间至少 0.25 秒': 'Duration too short: each range must be at least 0.25 seconds',
+  '持续时间过短：每个区间至少 1 秒': 'Duration too short: each range must be at least 1 second',
   '持续时间过长：下一待定区间最短为 0 秒': 'Duration too long: the next pending range needs at least 0 seconds',
-  '持续时间过长：下一区间至少需要保留 0.25 秒': 'Duration too long: the next range must keep at least 0.25 seconds',
+  '持续时间过长：下一区间至少需要保留 1 秒': 'Duration too long: the next range must keep at least 1 second',
   '修改持续时间失败': 'Failed to change duration',
   '区间属性': 'Beat properties',
   '解锁区间': 'Unlock Beat',
@@ -249,8 +248,8 @@ const EN: Record<string, string> = {
   '区间持续时间': 'Range duration',
   '输入本区间持续时间（如 0\'27"）；修改会移动结束边界，下一待定区间可被压缩到 0 秒并自动移除':
     'Enter this range\'s duration (e.g. 0\'27"); this moves its end boundary, and the next pending range can be compressed to 0s and removed',
-  '输入本区间持续时间（如 0\'27"）；修改会移动结束边界，下一区间至少保留 0.25 秒':
-    'Enter this range\'s duration (e.g. 0\'27"); this moves its end boundary, and the next range must keep at least 0.25 seconds',
+  '输入本区间持续时间（如 0\'27"）；修改会移动结束边界，下一区间至少保留 1 秒':
+    'Enter this range\'s duration (e.g. 0\'27"); this moves its end boundary, and the next range must keep at least 1 second',
   '输入本区间持续时间（如 0\'18"）；最后一段会同步改变总时长':
     'Enter this range\'s duration (e.g. 0\'18"); the last range also changes total duration',
   '类型': 'Type',
@@ -302,8 +301,8 @@ const EN: Record<string, string> = {
   // Environment inspector
   '时间格式无效，例如 1\'03"': 'Invalid time format, e.g. 1\'03"',
   '持续时间格式无效，例如 0\'49"': 'Invalid duration format, e.g. 0\'49"',
-  '持续时间过短：每个环境段至少 0.25 秒': 'Duration too short: each environment must be at least 0.25 seconds',
-  '持续时间过长：下一环境段至少需要保留 0.25 秒': 'Duration too long: the next environment must keep at least 0.25 seconds',
+  '持续时间过短：每个环境段至少 1 秒': 'Duration too short: each environment must be at least 1 second',
+  '持续时间过长：下一环境段至少需要保留 1 秒': 'Duration too long: the next environment must keep at least 1 second',
   '环境段属性': 'Environment properties',
   '环境带独立于 BEAT 分段：环境边界不必与 BEAT 边界对齐。起止时间与相邻环境段共用边界，蓝色短虚线会标出边界在下方 Beat 区间上的对齐位置；持续时间可直接输入（如 0\'49"；纯数字按分钟解析，49\'\' 表示 49 秒）。':
     'Environment bands are independent of BEAT segments: boundaries need not align with BEAT boundaries. Start and end times share boundaries with adjacent environments; blue dashed lines mark where each boundary falls on the Beat ranges below. Duration can be typed directly (e.g. 0\'49"; plain numbers are parsed as minutes, 49\'\' means 49 seconds).',
@@ -418,7 +417,7 @@ const EN: Record<string, string> = {
   '愉悦治愈': 'Uplifted',
   // Chart editor and tooltip
   '该时间处于锁定区间内，不能添加控制点': 'This time is inside a locked range; cannot add a control point',
-  '控制点太密了：与相邻点至少间隔 0.1 秒': 'Control points are too close: leave at least 0.1 seconds between adjacent points',
+  '控制点太密了：与相邻点至少间隔 1 秒': 'Control points are too close: leave at least 1 second between adjacent points',
   '关卡节奏图': 'Pacing Chart',
   '向右拖动延长关卡总时长，新增部分为待定区间': 'Drag right to extend total level duration; the added part becomes a pending Beat',
   '事件：{event}': 'Event: {event}',
@@ -484,7 +483,7 @@ const EN: Record<string, string> = {
   '中文': '中文',
   'English': 'English',
   " · 已锁定": " · Locked",
-  "= 50 秒）；所有时间按整秒显示。": "= 50 s); all times are displayed in whole seconds.",
+  "= 50 秒）；最小单位为 1 秒，不支持小数秒。": "= 50 s); the smallest unit is 1 second, and fractional seconds are not supported.",
   "{title} — 可编辑节奏图": "{title} — Editable pacing chart",
   "”，数值越高表示该情绪越强。": "”; the higher the value, the stronger this emotion.",
   "、事件，也不能删除。": ", event, or delete it.",

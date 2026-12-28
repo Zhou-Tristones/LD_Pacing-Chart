@@ -1,4 +1,4 @@
-import { clamp } from './format';
+import { clamp, roundToSecondsMs } from './format';
 import {
   DEFAULT_ENEMY_PRESETS,
   ENEMY_NAME_MAX_LENGTH,
@@ -174,7 +174,7 @@ export function createPendingBeatByDrag(
   }
   if (!Number.isFinite(targetMs)) return { project, pendingBeatId: null };
   const anchorMs = rightAnchorBeat.startMs;
-  const requested = Math.round(targetMs);
+  const requested = roundToSecondsMs(targetMs);
   if (requested === anchorMs) return { project, pendingBeatId: null };
 
   if (requested > anchorMs) {
@@ -255,7 +255,7 @@ export function moveLockedBeat(project: Project, beatId: string, deltaMs: number
   if (idx < 0) return project;
   const source = project.beats[idx];
   if (!source.locked || source.kind === 'undecided') return project;
-  let delta = Math.round(deltaMs);
+  let delta = roundToSecondsMs(deltaMs);
   if (delta === 0 || !Number.isFinite(delta)) return project;
   const start = source.startMs;
   const end = source.endMs;
@@ -287,13 +287,13 @@ export function moveLockedBeat(project: Project, beatId: string, deltaMs: number
   const foreign = project.tension.points.filter((point) => ownerByPoint.get(point.id) !== beatId);
   if (delta > 0) {
     for (const point of foreign) {
-      if (point.t >= end) delta = Math.min(delta, Math.max(0, point.t - end - 1));
+      if (point.t >= end) delta = Math.min(delta, Math.max(0, point.t - end - MIN_POINT_GAP_MS));
     }
   } else {
     const move = -delta;
     let maxMove = move;
     for (const point of foreign) {
-      if (point.t <= start) maxMove = Math.min(maxMove, start - point.t - 1);
+      if (point.t <= start) maxMove = Math.min(maxMove, start - point.t - MIN_POINT_GAP_MS);
     }
     delta = -Math.max(0, maxMove);
   }
@@ -358,7 +358,7 @@ export function moveBeatBoundary(
   if (prev.locked || nextBeat.locked) return project;
   const min = prev.startMs + minBeatDuration(prev);
   const max = nextBeat.endMs - minBeatDuration(nextBeat);
-  const t = clamp(Math.round(timeMs), min, Math.max(min, max));
+  const t = clamp(roundToSecondsMs(timeMs), min, Math.max(min, max));
   if (t === prev.endMs && t === nextBeat.startMs) return project;
   const next = cloneProject(project);
   next.beats[boundaryIndex - 1].endMs = t;
@@ -384,7 +384,7 @@ export function moveEnvBoundary(project: Project, boundaryIndex: number, timeMs:
   const nextSeg = envs[boundaryIndex];
   const min = prev.startMs + MIN_ENV_MS;
   const max = nextSeg.endMs - MIN_ENV_MS;
-  const t = clamp(Math.round(timeMs), min, Math.max(min, max));
+  const t = clamp(roundToSecondsMs(timeMs), min, Math.max(min, max));
   if (t === prev.endMs && t === nextSeg.startMs) return project;
   const next = cloneProject(project);
   next.environments[boundaryIndex - 1].endMs = t;
@@ -401,8 +401,9 @@ export function splitBeat(
   if (idx < 0) return null;
   const beat = project.beats[idx];
   if (beat.locked) return null;
-  const at = Math.round(atMs);
-  const minSide = beat.kind === 'undecided' ? 1 : MIN_BEAT_MS;
+  const at = roundToSecondsMs(atMs);
+  // Both halves of a split must be at least one whole second, including undecided Beats.
+  const minSide = MIN_BEAT_MS;
   if (at - beat.startMs < minSide || beat.endMs - at < minSide) return null;
   const next = cloneProject(project);
   const target = next.beats[idx];
@@ -430,7 +431,7 @@ export function splitEnv(
   const idx = project.environments.findIndex((e) => e.id === envId);
   if (idx < 0) return null;
   const env = project.environments[idx];
-  const at = Math.round(atMs);
+  const at = roundToSecondsMs(atMs);
   if (at - env.startMs < MIN_ENV_MS || env.endMs - at < MIN_ENV_MS) return null;
   const next = cloneProject(project);
   const target = next.environments[idx];
@@ -971,23 +972,41 @@ export function moveEnemyTagTo(project: Project, beatId: string, tagId: string, 
 }
 
 /**
- * Clamp tension control points into the timeline and enforce a minimum gap.
- * Points stay sorted by time; values are untouched.
+ * Clamp tension control points into the timeline and enforce the whole-second grid
+ * with at least a one-second gap between neighbours. Points stay sorted by time;
+ * values are untouched. If more points are supplied than the timeline has whole-second
+ * slots for, the first and last survive and the rest are evenly sampled.
  */
 export function normalizePointTimes(points: TensionPoint[], durationMs: number): TensionPoint[] {
   if (points.length === 0) return [];
   const sorted = [...points].sort((a, b) => a.t - b.t);
-  let gap = MIN_POINT_GAP_MS;
-  const n = sorted.length;
-  if ((n - 1) * gap > durationMs) {
-    gap = n > 1 ? Math.max(1, Math.floor(durationMs / (n - 1))) : 0;
+  const gapSec = MIN_POINT_GAP_MS / 1000;
+  const maxSec = Math.floor(durationMs / 1000);
+  const maxPoints = Math.floor(maxSec / gapSec) + 1;
+  let kept = sorted;
+  if (sorted.length > maxPoints) {
+    kept = [];
+    for (let i = 0; i < maxPoints; i++) {
+      const idx = Math.round((i * (sorted.length - 1)) / Math.max(1, maxPoints - 1));
+      kept.push(sorted[idx]);
+    }
   }
-  let cursor = 0;
-  return sorted.map((p, i) => {
-    const maxAllowed = durationMs - (n - 1 - i) * gap;
-    const t = clamp(Math.round(p.t), cursor, Math.max(cursor, maxAllowed));
-    cursor = t + gap;
-    return { ...p, t };
+  const n = kept.length;
+  const secs: number[] = [];
+  let prev = -1;
+  for (const p of kept) {
+    let sec = Math.max(0, Math.round(p.t / 1000));
+    if (sec <= prev) sec = prev + gapSec;
+    secs.push(sec);
+    prev = sec;
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    const maxAllowed = maxSec - (n - 1 - i) * gapSec;
+    if (secs[i] > maxAllowed) secs[i] = maxAllowed;
+    if (i > 0 && secs[i - 1] > secs[i] - gapSec) secs[i - 1] = secs[i] - gapSec;
+  }
+  return kept.map((p, i) => {
+    return { ...p, t: secs[i] * 1000 };
   });
 }
 
@@ -1000,11 +1019,11 @@ export function moveTensionPoint(project: Project, pointId: string, tMs: number,
   const upper = idx === pts.length - 1 ? project.durationMs : pts[idx + 1].t - MIN_POINT_GAP_MS;
   let t: number;
   if (lower <= upper) {
-    t = clamp(Math.round(tMs), lower, upper);
+    t = clamp(roundToSecondsMs(tMs), lower, upper);
   } else {
     const fallbackLower = idx === 0 ? 0 : pts[idx - 1].t;
     const fallbackUpper = idx === pts.length - 1 ? project.durationMs : pts[idx + 1].t;
-    t = clamp(Math.round(tMs), fallbackLower, fallbackUpper);
+    t = clamp(roundToSecondsMs(tMs), fallbackLower, fallbackUpper);
   }
   if (wouldPointBeLockedAt(project, pts[idx], t)) return project;
   const nextV = roundTensionValue(clamp(v, 0, TENSION_MAX));
@@ -1021,7 +1040,7 @@ export function addTensionPoint(
   tMs: number,
   v: number,
 ): { project: Project; pointId: string } | null {
-  const t = clamp(Math.round(tMs), 0, project.durationMs);
+  const t = clamp(roundToSecondsMs(tMs), 0, project.durationMs);
   if (isTimeInLockedBeat(project, t)) return null;
   const existing = project.tension.points;
   if (existing.some((p) => Math.abs(p.t - t) < MIN_POINT_GAP_MS)) return null;
@@ -1107,7 +1126,7 @@ export type DurationMode = 'scale' | 'extend';
 export function setDuration(project: Project, newDurationMs: number, mode: DurationMode): Project {
   const old = project.durationMs;
   if (!Number.isFinite(newDurationMs)) throw new Error('总时长无效');
-  const newDuration = Math.round(newDurationMs);
+  const newDuration = roundToSecondsMs(newDurationMs);
   if (newDuration === old) return project;
   if (newDuration < MIN_DURATION_MS) throw new Error('总时长不能小于 1 秒');
 
@@ -1116,23 +1135,24 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
       throw new Error('存在已锁定的 Beat，无法等比缩放总时长；请先解锁');
     }
     let minDuration = MIN_DURATION_MS;
+    const ceilToSeconds = (ms: number) => Math.ceil(ms / 1000) * 1000;
     for (const b of project.beats) {
       if (b.kind === 'undecided') continue;
       const len = b.endMs - b.startMs;
-      if (len > 0) minDuration = Math.max(minDuration, Math.ceil((MIN_BEAT_MS / len) * old));
+      if (len > 0) minDuration = Math.max(minDuration, ceilToSeconds((MIN_BEAT_MS / len) * old));
     }
     for (const e of project.environments) {
       const len = e.endMs - e.startMs;
-      if (len > 0) minDuration = Math.max(minDuration, Math.ceil((MIN_ENV_MS / len) * old));
+      if (len > 0) minDuration = Math.max(minDuration, ceilToSeconds((MIN_ENV_MS / len) * old));
     }
     const nPts = project.tension.points.length;
-    if (nPts > 1) minDuration = Math.max(minDuration, (nPts - 1) * MIN_POINT_GAP_MS + 1000);
+    if (nPts > 1) minDuration = Math.max(minDuration, (nPts - 1) * MIN_POINT_GAP_MS);
     if (newDuration < minDuration) {
       throw new Error('时长过短：等比缩放后会有分段小于最小长度，请先合并分段或减少时长跨度');
     }
     const next = cloneProject(project);
     const factor = newDuration / old;
-    const scale = (t: number) => Math.round(t * factor);
+    const scale = (t: number) => roundToSecondsMs(t * factor);
     next.durationMs = newDuration;
     for (const b of next.beats) {
       b.startMs = scale(b.startMs);
@@ -1148,12 +1168,12 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
     }
     next.environments[0].startMs = 0;
     next.environments[next.environments.length - 1].endMs = newDuration;
-    for (let i = 1; i < next.beats.length; i++) {
+    for (let i = 0; i < next.beats.length; i++) {
       if (next.beats[i].kind !== 'undecided' && next.beats[i].endMs - next.beats[i].startMs < MIN_BEAT_MS) {
         throw new Error('时长过短：缩放后有 beat 小于最小长度，请先合并分段');
       }
     }
-    for (let i = 1; i < next.environments.length; i++) {
+    for (let i = 0; i < next.environments.length; i++) {
       if (next.environments[i].endMs - next.environments[i].startMs < MIN_ENV_MS) {
         throw new Error('时长过短：缩放后有环境段小于最小长度，请先合并分段');
       }
@@ -1209,7 +1229,7 @@ export function setDuration(project: Project, newDurationMs: number, mode: Durat
  */
 export function extendDurationWithPendingBeat(project: Project, newDurationMs: number): Project {
   if (!Number.isFinite(newDurationMs)) return project;
-  const newDuration = Math.round(newDurationMs);
+  const newDuration = roundToSecondsMs(newDurationMs);
   if (newDuration <= project.durationMs) return project;
   const next = cloneProject(project);
   const oldDuration = project.durationMs;
@@ -1292,7 +1312,7 @@ export function snapTimeMs(rawMs: number, project: Project, opts: SnapOptions = 
 }
 
 const SAMPLE_BOUNDARIES = [
-  0, 42811, 70210, 83338, 107883, 128432, 163252, 187797, 225470, 243165, 340774, 358469, 510306,
+  0, 43000, 70000, 83000, 108000, 128000, 163000, 188000, 225000, 243000, 341000, 358000, 510000,
   528000,
 ];
 
@@ -1328,28 +1348,28 @@ export function makeSampleProject(): Project {
     enemies: spec.enemies.map((name, j) => ({ id: `enemy-${i + 1}-${j + 1}`, name })),
   }));
   const environments: EnvSegment[] = [
-    { id: 'env-1', startMs: 0, endMs: 49090, kind: 'environment', label: 'OUTDOOR', color: COLORS.outdoor },
-    { id: 'env-2', startMs: 49090, endMs: 163252, kind: 'environment', label: 'CAVE', color: COLORS.cave },
-    { id: 'env-3', startMs: 163252, endMs: 358469, kind: 'environment', label: 'OUTDOOR', color: COLORS.outdoor },
-    { id: 'env-4', startMs: 358469, endMs: 528000, kind: 'environment', label: 'CAVE', color: COLORS.cave },
+    { id: 'env-1', startMs: 0, endMs: 49000, kind: 'environment', label: 'OUTDOOR', color: COLORS.outdoor },
+    { id: 'env-2', startMs: 49000, endMs: 163000, kind: 'environment', label: 'CAVE', color: COLORS.cave },
+    { id: 'env-3', startMs: 163000, endMs: 358000, kind: 'environment', label: 'OUTDOOR', color: COLORS.outdoor },
+    { id: 'env-4', startMs: 358000, endMs: 528000, kind: 'environment', label: 'CAVE', color: COLORS.cave },
   ];
   const curve: Array<[number, number]> = [
     [0, 0.1],
-    [4566, 0.1],
-    [47834, 0.4],
-    [58794, 1.5],
-    [81854, 0.4],
-    [102175, 2.4],
-    [127690, 0.4],
-    [161254, 2.8],
-    [184486, 1.6],
-    [218563, 3.3],
-    [275530, 0.7],
-    [332840, 4.1],
-    [367088, 0.7],
-    [435814, 4.1],
-    [458361, 6.3],
-    [503912, 9.3],
+    [5000, 0.1],
+    [48000, 0.4],
+    [59000, 1.5],
+    [82000, 0.4],
+    [102000, 2.4],
+    [128000, 0.4],
+    [161000, 2.8],
+    [184000, 1.6],
+    [219000, 3.3],
+    [276000, 0.7],
+    [333000, 4.1],
+    [367000, 0.7],
+    [436000, 4.1],
+    [458000, 6.3],
+    [504000, 9.3],
     [528000, 0],
   ];
   const display: DisplayOptions = {
@@ -1360,7 +1380,7 @@ export function makeSampleProject(): Project {
     showMetricScale: true,
   };
   return {
-    version: 15,
+    version: 16,
     title: '关卡节奏示例',
     durationMs: 528000,
     snapMs: DEFAULT_SNAP_MS,
@@ -1388,7 +1408,7 @@ export function makeBlankProject(): Project {
   const p1 = newId('pt');
   const p2 = newId('pt');
   return {
-    version: 15,
+    version: 16,
     title: '未命名关卡',
     durationMs: 120000,
     snapMs: DEFAULT_SNAP_MS,
