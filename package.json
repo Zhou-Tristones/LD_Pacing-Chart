@@ -1,7 +1,7 @@
 {
   "name": "pacing-chart",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A local-first game level pacing chart editor (tension curve, beats, environments, enemy tags).",
   "type": "module",
   "main": "electron/main.cjs",
@@ -71,7 +71,7 @@
       ]
     },
     "nsis": {
-      "artifactName": "${productName}-${version}-setup-${arch}.${ext}",
+      "artifactName": "Pacing.Chart.Studio-${version}-setup-${arch}.${ext}",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
@@ -80,7 +80,7 @@
       "shortcutName": "Pacing Chart Studio"
     },
     "portable": {
-      "artifactName": "${productName}-${version}-portable-${arch}.${ext}"
+      "artifactName": "Pacing.Chart.Studio-${version}-portable-${arch}.${ext}"
     }
   }
 }
