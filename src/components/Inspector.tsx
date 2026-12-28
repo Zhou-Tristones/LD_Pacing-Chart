@@ -3,7 +3,7 @@ import type {
   FocusEvent as ReactFocusEvent,
   KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
-import { formatTime, formatTimeSpan, parseTime } from '../format';
+import { formatTime, formatTimeSpan, parseTime, roundToSecondsMs } from '../format';
 import { displayMetricLabel, getActiveLanguage, tr, type Language } from '../i18n';
 import {
   BEAT_PRESETS,
@@ -493,7 +493,7 @@ function ProjectSection({ project, edit, onEdit, notify }: Omit<BaseProps, 'onSe
         </label>
       </div>
       <p className="field-hint">
-        {tr("时间格式为")} <code>m'ss"</code>{tr("（例如")} <code>8'48"</code>{tr("）；只输入数字时按分钟解析（")}<code>2</code> = <code>2'00"</code>，<code>1.5</code> = <code>1'30"</code>{tr("），秒数请用双引号或双撇号（")}<code>50"</code> / <code>50''</code> {tr("= 50 秒）；所有时间按整秒显示。")}
+        {tr("时间格式为")} <code>m'ss"</code>{tr("（例如")} <code>8'48"</code>{tr("）；只输入数字时按分钟解析（")}<code>2</code> = <code>2'00"</code>{tr("），秒数请用双引号或双撇号（")}<code>50"</code> / <code>50''</code> {tr("= 50 秒）；最小单位为 1 秒，不支持小数秒。")}
       </p>
 
       <div className="field metric-name-field" onKeyDown={handlePresetMenuKeyDown}>
@@ -704,7 +704,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
       notify(
         beat.kind === 'undecided'
           ? tr("持续时间过短：待定区间最短为 0 秒")
-          : tr("持续时间过短：每个区间至少 0.25 秒"),
+          : tr("持续时间过短：每个区间至少 1 秒"),
         'error',
       );
       return false;
@@ -715,7 +715,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
         notify(
           nextBeat.kind === 'undecided'
             ? tr("持续时间过长：下一待定区间最短为 0 秒")
-            : tr("持续时间过长：下一区间至少需要保留 0.25 秒"),
+            : tr("持续时间过长：下一区间至少需要保留 1 秒"),
           'error',
         );
         return false;
@@ -798,15 +798,10 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
   }
 
   function handleSplit() {
-    const at = Math.round((beat.startMs + beat.endMs) / 2);
+    const at = roundToSecondsMs((beat.startMs + beat.endMs) / 2);
     const result = splitBeat(project, beat.id, at);
     if (!result) {
-      notify(
-        beat.kind === 'undecided'
-          ? tr("区间太短，无法在中点拆分（每段至少 1 毫秒）")
-          : tr("区间太短，无法在中点拆分（每段至少 0.25 秒）"),
-        'error',
-      );
+      notify(tr("区间太短，无法在中点拆分（每段至少 1 秒）"), 'error');
       return;
     }
     onEdit(() => result.project);
@@ -953,7 +948,7 @@ function BeatSection({ project, beat, index, edit, onEdit, onSelect, notify }: B
             index < total - 1
               ? nextBeat?.kind === 'undecided'
                 ? tr("输入本区间持续时间（如 0'27\"）；修改会移动结束边界，下一待定区间可被压缩到 0 秒并自动移除")
-                : tr("输入本区间持续时间（如 0'27\"）；修改会移动结束边界，下一区间至少保留 0.25 秒")
+                : tr("输入本区间持续时间（如 0'27\"）；修改会移动结束边界，下一区间至少保留 1 秒")
               : tr("输入本区间持续时间（如 0'18\"）；最后一段会同步改变总时长")
           }
         />
@@ -1126,14 +1121,14 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
       return false;
     }
     if (ms < MIN_ENV_MS) {
-      notify(tr("持续时间过短：每个环境段至少 0.25 秒"), 'error');
+      notify(tr("持续时间过短：每个环境段至少 1 秒"), 'error');
       return false;
     }
     const targetEnd = env.startMs + ms;
     if (index < total - 1) {
       const nextEnv = project.environments[index + 1];
       if (targetEnd > nextEnv.endMs - MIN_ENV_MS) {
-        notify(tr("持续时间过长：下一环境段至少需要保留 0.25 秒"), 'error');
+        notify(tr("持续时间过长：下一环境段至少需要保留 1 秒"), 'error');
         return false;
       }
       edit.live((cur) => moveEnvBoundary(cur, index + 1, targetEnd));
@@ -1187,10 +1182,10 @@ function EnvSection({ project, env, index, edit, onEdit, onSelect, notify }: Env
   }
 
   function handleSplit() {
-    const at = Math.round((env.startMs + env.endMs) / 2);
+    const at = roundToSecondsMs((env.startMs + env.endMs) / 2);
     const result = splitEnv(project, env.id, at);
     if (!result) {
-      notify(tr("环境段太短，无法在中点拆分（每段至少 0.25 秒）"), 'error');
+      notify(tr("环境段太短，无法在中点拆分（每段至少 1 秒）"), 'error');
       return;
     }
     onEdit(() => result.project);

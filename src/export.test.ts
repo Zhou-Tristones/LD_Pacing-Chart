@@ -279,7 +279,7 @@ describe('standalone SVG export', () => {
     expect(markers).toHaveLength(boundaries.length - 2);
     expect(
       markers.map((marker) => marker.match(/data-env-marker="(\d+)"/)?.[1] ?? ''),
-    ).toEqual(['49090', '163252', '358469']);
+    ).toEqual(['49000', '163000', '358000']);
     for (const timeMs of boundaries.slice(1, -1)) {
       const marker =
         markers.find((candidate) => candidate.includes(`data-env-marker="${timeMs}"`)) ?? '';
@@ -307,7 +307,7 @@ describe('standalone SVG export', () => {
   it('keeps the minute grid visible and distinct from the environment projections', () => {
     const markup = buildSvgMarkup(makeSampleProject());
     const grid = markup.match(/<line[^>]*data-minute="60000"[^>]*>/)?.[0] ?? '';
-    const projection = markup.match(/<line[^>]*data-env-boundary="49090"[^>]*>/)?.[0] ?? '';
+    const projection = markup.match(/<line[^>]*data-env-boundary="49000"[^>]*>/)?.[0] ?? '';
     expect(COLORS.grid).not.toBe(COLORS.envProjection);
     expect(MINUTE_GRID_DASH).not.toBe(ENV_PROJECTION_DASH);
     expect(MINUTE_GRID_STROKE).toBeGreaterThanOrEqual(1.4);

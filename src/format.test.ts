@@ -4,7 +4,9 @@ import {
   formatDuration,
   formatTime,
   formatTimeSpan,
+  isWholeSecondMs,
   parseTime,
+  roundToSecondsMs,
   sanitizeFilename,
 } from './format';
 
@@ -76,18 +78,23 @@ describe('format helpers', () => {
     expect(parseTime("2'")).toBe(120000);
     expect(parseTime("1’")).toBe(60000);
     expect(parseTime("0'")).toBe(0);
-    expect(parseTime("1.5'")).toBe(90000);
     expect(parseTime("50''")).toBe(50000);
     expect(parseTime('50"')).toBe(50000);
     expect(parseTime("2''")).toBe(2000);
-    expect(parseTime("0.1''")).toBe(100);
-    expect(parseTime(' 0:42.8 ')).toBe(42800);
-    expect(parseTime('1:02:03.5')).toBe(3723500);
+    expect(parseTime(' 0:42 ')).toBe(42000);
+    expect(parseTime('1:02:03')).toBe(3723000);
     expect(parseTime('2')).toBe(120000);
-    expect(parseTime('1.5')).toBe(90000);
-    expect(parseTime('42.5')).toBe(2550000);
-    expect(parseTime('0：42.8')).toBe(42800);
+    expect(parseTime('42')).toBe(2520000);
+    expect(parseTime('0：42')).toBe(42000);
     expect(parseTime('8’48”')).toBe(528000);
+    // The smallest unit is one second: fractional notations are rejected, not rounded.
+    expect(parseTime("1.5'")).toBeNull();
+    expect(parseTime("0.1''")).toBeNull();
+    expect(parseTime(' 0:42.8 ')).toBeNull();
+    expect(parseTime('1:02:03.5')).toBeNull();
+    expect(parseTime('1.5')).toBeNull();
+    expect(parseTime('42.5')).toBeNull();
+    expect(parseTime('0：42.8')).toBeNull();
     expect(parseTime('')).toBeNull();
     expect(parseTime('abc')).toBeNull();
     expect(parseTime('1:70')).toBeNull();
@@ -96,6 +103,21 @@ describe('format helpers', () => {
     expect(parseTime("1'48'")).toBeNull();
     expect(parseTime('1:2:70')).toBeNull();
     expect(parseTime('-5')).toBeNull();
+  });
+
+  it('rounds timestamps onto the whole-second grid', () => {
+    expect(roundToSecondsMs(0)).toBe(0);
+    expect(roundToSecondsMs(42811)).toBe(43000);
+    expect(roundToSecondsMs(163499)).toBe(163000);
+    expect(roundToSecondsMs(163500)).toBe(164000);
+    expect(roundToSecondsMs(527999)).toBe(528000);
+    expect(roundToSecondsMs(-520)).toBe(-1000);
+    expect(isWholeSecondMs(0)).toBe(true);
+    expect(isWholeSecondMs(528000)).toBe(true);
+    expect(isWholeSecondMs(163252)).toBe(false);
+    expect(isWholeSecondMs(1000.5)).toBe(false);
+    expect(isWholeSecondMs(Number.NaN)).toBe(false);
+    expect(isWholeSecondMs(Number.POSITIVE_INFINITY)).toBe(false);
   });
 
   it('sanitizes filenames and falls back when empty', () => {

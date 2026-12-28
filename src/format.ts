@@ -2,6 +2,19 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+/** The project stores every timestamp on a 1-second grid (1000 ms is the smallest time unit). */
+export const WHOLE_SECOND_MS = 1000;
+
+/** Round a millisecond value to the nearest whole second. */
+export function roundToSecondsMs(ms: number): number {
+  return Math.round(ms / WHOLE_SECOND_MS) * WHOLE_SECOND_MS;
+}
+
+/** True when a value is an integer number of seconds in milliseconds (e.g. 43000). */
+export function isWholeSecondMs(ms: number): boolean {
+  return Number.isFinite(ms) && Number.isInteger(ms) && ms % WHOLE_SECOND_MS === 0;
+}
+
 /** Whole-second timestamp used by the chart-style display (negative values clamp to 0). */
 function displaySeconds(ms: number): number {
   return Math.max(0, Math.round(ms / 1000));
@@ -21,8 +34,8 @@ export function formatTime(ms: number): string {
 /**
  * Displayed span between two timestamps. Both endpoints are rounded to whole
  * seconds first, exactly as they are shown in the start / end time fields, so
- * on screen 持续时间 always equals 结束时间 − 开始时间 even when the stored
- * millisecond timestamps are not whole seconds.
+ * on screen 持续时间 always equals 结束时间 − 开始时间. Project timestamps are
+ * stored in whole seconds, so this is also the exact stored span.
  */
 export function formatTimeSpan(startMs: number, endMs: number): string {
   return formatSeconds(Math.max(0, displaySeconds(endMs) - displaySeconds(startMs)));
@@ -35,11 +48,12 @@ export function formatDuration(ms: number): string {
 
 /**
  * Parse a time input. Accepts:
- *   8'48"   8'48''   8'48   2'   1.5'   0:42.8   1:02:03.5   50''   50"   2   1.5
- * A bare number is minutes: 2 → 2'00", 1.5 → 1'30".
+ *   8'48"   8'48''   8'48   2'   0:42   1:02:03   50''   50"   2
+ * A bare integer is minutes: 2 → 2'00".
  * A trailing ' marks minutes (2'); a trailing '' or " marks seconds (50'' = 50 seconds).
  * The canonical display format is m'ss"; other notations are kept for tolerant input.
- * Returns milliseconds, or null when invalid.
+ * The smallest time unit is 1 second: fractional seconds or minutes (1.5, 0.1'',
+ * 0:42.8 …) are rejected. Returns whole-second milliseconds, or null when invalid.
  */
 export function parseTime(input: string): number | null {
   let raw = input.trim();
@@ -55,7 +69,7 @@ export function parseTime(input: string): number | null {
   let matched = false;
 
   // m'ss" (also accept the typed m'ss'' form and omitting the closing mark)
-  let m = raw.match(/^(\d+)'(\d{1,2}(?:\.\d+)?)(?:"|'')?$/);
+  let m = raw.match(/^(\d+)'(\d{1,2})(?:"|'')?$/);
   if (m) {
     minutes = Number(m[1]);
     seconds = Number(m[2]);
@@ -63,9 +77,9 @@ export function parseTime(input: string): number | null {
     matched = true;
   }
 
-  // m' shorthand: minutes only, e.g. 2' → 2'00" (fractional minutes allowed)
+  // m' shorthand: minutes only, e.g. 2' → 2'00"
   if (!matched) {
-    m = raw.match(/^(\d+(?:\.\d+)?)'$/);
+    m = raw.match(/^(\d+)'$/);
     if (m) {
       minutes = Number(m[1]);
       seconds = 0;
@@ -75,7 +89,7 @@ export function parseTime(input: string): number | null {
 
   // seconds shorthand: 50'' or 50" → 50 seconds (not 50 minutes)
   if (!matched) {
-    m = raw.match(/^(\d+(?:\.\d+)?)(?:''|")$/);
+    m = raw.match(/^(\d+)(?:''|")$/);
     if (m) {
       minutes = 0;
       seconds = Number(m[1]);
@@ -85,7 +99,7 @@ export function parseTime(input: string): number | null {
 
   // [h:]m:ss
   if (!matched) {
-    m = raw.match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/);
+    m = raw.match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2})$/);
     if (m) {
       const hours = m[1] !== undefined ? Number(m[1]) : 0;
       const mins = Number(m[2]);
@@ -99,7 +113,7 @@ export function parseTime(input: string): number | null {
 
   // bare number: minutes (game sections are normally measured in minutes)
   if (!matched) {
-    m = raw.match(/^(\d+(?:\.\d+)?)$/);
+    m = raw.match(/^(\d+)$/);
     if (m) {
       minutes = Number(m[1]);
       seconds = 0;
@@ -109,8 +123,8 @@ export function parseTime(input: string): number | null {
 
   if (!matched) return null;
   const total = (minutes * 60 + seconds) * 1000;
-  if (!Number.isFinite(total) || total < 0) return null;
-  return Math.round(total);
+  if (!Number.isSafeInteger(total) || total < 0) return null;
+  return total;
 }
 
 export function sanitizeFilename(name: string, fallback = 'pacing-chart'): string {

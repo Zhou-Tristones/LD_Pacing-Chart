@@ -73,8 +73,8 @@ export interface DisplayOptions {
 }
 
 export interface Project {
-  /** v15 adds preset enemy notes; v14 and earlier files are migrated. */
-  version: 15;
+  /** v16 stores every time in whole seconds (1000 ms grid); v15 and earlier files are migrated. */
+  version: 16;
   title: string;
   durationMs: number;
   /** Time-grid step used by snapping during drags, in milliseconds. */

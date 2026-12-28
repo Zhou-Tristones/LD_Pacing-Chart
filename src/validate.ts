@@ -4,11 +4,13 @@ import {
   ENEMY_NOTE_MAX_LENGTH,
   findEnemyPresetIndex,
 } from './enemies';
+import { isWholeSecondMs } from './format';
 import { newId } from './ids';
 import {
   COLORS,
   DEFAULT_SNAP_MS,
   LEGACY_TENSION_STYLE_LIMITS,
+  MIN_POINT_GAP_MS,
   TENSION_STYLE_LIMITS,
   isSnapStepMs,
 } from './layout';
@@ -69,6 +71,157 @@ function isLabelLayout(value: unknown): value is LabelLayout {
   return value === 'auto' || value === 'horizontal' || value === 'vertical';
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+/** v16+ files must store timestamps as whole seconds. */
+function wholeSecondField(obj: Record<string, unknown>, key: string, path: string): number {
+  const value = numField(obj, key, path);
+  if (!isWholeSecondMs(value)) {
+    fail(`${path}.${key} 必须是整秒（1000 毫秒的整数倍）`);
+  }
+  return value;
+}
+
+interface LegacyLayer {
+  seconds: Map<number, number>;
+  lastInternalSec: number;
+}
+
+/**
+ * Round every distinct internal boundary of a legacy layer (Beat or environment band)
+ * to the nearest whole second. Adjacent boundaries never collapse onto the same second:
+ * a collision pushes the later boundary forward by one second.
+ */
+function legacyLayer(rawItems: unknown[], durationRaw: number): LegacyLayer | null {
+  if (rawItems.length === 0) return null;
+  const items: Array<{ startMs: number; endMs: number }> = [];
+  for (const raw of rawItems) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    if (!isFiniteNumber(obj.startMs) || !isFiniteNumber(obj.endMs)) return null;
+    items.push({ startMs: obj.startMs, endMs: obj.endMs });
+  }
+  const internal = new Set<number>();
+  for (const item of items) {
+    for (const value of [item.startMs, item.endMs]) {
+      if (value < durationRaw) internal.add(value);
+    }
+  }
+  const seconds = new Map<number, number>();
+  let prev = -1;
+  for (const value of [...internal].sort((a, b) => a - b)) {
+    let sec = Math.max(0, Math.round(value / 1000));
+    if (sec <= prev) sec = prev + 1;
+    seconds.set(value, sec);
+    prev = sec;
+  }
+  return { seconds, lastInternalSec: prev };
+}
+
+/**
+ * Migrate a legacy (v1–v15) tension point list onto the whole-second grid. Points keep
+ * their relative order, values and metadata; collisions are pushed apart to keep at
+ * least a one-second gap. If the legacy file holds more points than whole-second slots
+ * fit, the first and last survive and the rest are evenly sampled.
+ */
+function migrateLegacyPoints(points: unknown[], finalSec: number): unknown[] | null {
+  if (points.length === 0) return [];
+  const entries: Array<{ index: number; t: number; raw: Record<string, unknown> }> = [];
+  for (let index = 0; index < points.length; index++) {
+    const raw = points[index];
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    if (!isFiniteNumber(obj.t)) return null;
+    entries.push({ index, t: obj.t, raw: obj });
+  }
+  entries.sort((a, b) => a.t - b.t || a.index - b.index);
+  const gapSec = MIN_POINT_GAP_MS / 1000;
+  const maxPoints = Math.floor(finalSec / gapSec) + 1;
+  let kept = entries;
+  if (entries.length > maxPoints) {
+    kept = [];
+    for (let i = 0; i < maxPoints; i++) {
+      kept.push(entries[Math.round((i * (entries.length - 1)) / Math.max(1, maxPoints - 1))]);
+    }
+  }
+  const n = kept.length;
+  const secs: number[] = [];
+  let prev = -1;
+  for (const entry of kept) {
+    let sec = Math.max(0, Math.round(entry.t / 1000));
+    if (sec <= prev) sec = prev + gapSec;
+    secs.push(sec);
+    prev = sec;
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    const maxAllowed = finalSec - (n - 1 - i) * gapSec;
+    if (secs[i] > maxAllowed) secs[i] = maxAllowed;
+    if (i > 0 && secs[i - 1] > secs[i] - gapSec) secs[i - 1] = secs[i] - gapSec;
+  }
+  const migrated: unknown[] = [];
+  kept.forEach((entry, i) => {
+    migrated.push({ ...entry.raw, t: secs[i] * 1000 });
+  });
+  return migrated;
+}
+
+/**
+ * Older files may store arbitrary milliseconds. Before the regular validation runs,
+ * rewrite their timing fields onto the whole-second grid: total duration, Beat and
+ * environment boundaries (keeping segments contiguous and at least one second long)
+ * and tension control points (at least one second apart).
+ */
+function migrateLegacyTiming(raw: Record<string, unknown>): Record<string, unknown> {
+  const durationRaw = raw.durationMs;
+  if (!isFiniteNumber(durationRaw)) return raw;
+  const baseSec = Math.max(1, Math.round(durationRaw / 1000));
+  const rawBeats = Array.isArray(raw.beats) ? raw.beats : null;
+  const rawEnvs = Array.isArray(raw.environments) ? raw.environments : null;
+  const beatLayer = rawBeats ? legacyLayer(rawBeats, durationRaw) : null;
+  const envLayer = rawEnvs ? legacyLayer(rawEnvs, durationRaw) : null;
+  let finalSec = baseSec;
+  if (beatLayer) finalSec = Math.max(finalSec, beatLayer.lastInternalSec + 1);
+  if (envLayer) finalSec = Math.max(finalSec, envLayer.lastInternalSec + 1);
+  finalSec = Math.max(1, finalSec);
+
+  const next: Record<string, unknown> = { ...raw, durationMs: finalSec * 1000 };
+  if (rawBeats && beatLayer) {
+    next.beats = rawBeats.map((rawBeat) => {
+      const beat = rawBeat as Record<string, unknown>;
+      const start = beat.startMs as number;
+      const end = beat.endMs as number;
+      return {
+        ...beat,
+        startMs: start < durationRaw ? (beatLayer.seconds.get(start) ?? 0) * 1000 : finalSec * 1000,
+        endMs: end < durationRaw ? (beatLayer.seconds.get(end) ?? 0) * 1000 : finalSec * 1000,
+      };
+    });
+  }
+  if (rawEnvs && envLayer) {
+    next.environments = rawEnvs.map((rawEnv) => {
+      const env = rawEnv as Record<string, unknown>;
+      const start = env.startMs as number;
+      const end = env.endMs as number;
+      return {
+        ...env,
+        startMs: start < durationRaw ? (envLayer.seconds.get(start) ?? 0) * 1000 : finalSec * 1000,
+        endMs: end < durationRaw ? (envLayer.seconds.get(end) ?? 0) * 1000 : finalSec * 1000,
+      };
+    });
+  }
+  const tension = raw.tension;
+  if (tension && typeof tension === 'object' && !Array.isArray(tension)) {
+    const tObj = tension as Record<string, unknown>;
+    if (Array.isArray(tObj.points)) {
+      const migrated = migrateLegacyPoints(tObj.points, finalSec);
+      if (migrated) next.tension = { ...tObj, points: migrated };
+    }
+  }
+  return next;
+}
+
 function tensionStyleValue(
   obj: Record<string, unknown>,
   key: TensionStyleKey,
@@ -94,7 +247,7 @@ function tensionStyleValue(
 /**
  * Validate and normalize an imported / autosaved project.
  * Accepts v1 projects (0–100 emotion scale), v2 projects (older curve/point style
- * limits) and v3–v15 projects. Everything is written back as version 15; a legacy
+ * limits) and v3–v16 projects. Everything is written back as version 16; a legacy
  * `display.showAxes` field is ignored because axes are no longer drawn, older files
  * without `enemyPresets` receive the default library, and points without an `event`
  * keep an empty event note. The undecided Beat kind is preserved, without a custom colour.
@@ -106,33 +259,41 @@ function tensionStyleValue(
  * control-point `label`; files without it stay unlabeled.
  * v14 adds enemy categories and preset category assignments; missing fields default to
  * a flat empty category list and the uncategorized bucket. v15 adds optional preset
- * enemy notes; files without them default to an empty note map.
+ * enemy notes; files without them default to an empty note map. v16 stores every time
+ * in whole seconds (1000 ms grid): older files are migrated by rounding boundaries and
+ * control points to the nearest second, pushing collisions apart, and v16 files with
+ * non-whole-second timestamps are rejected.
  * Throws a user-facing Chinese error message when the data is not a valid project.
  */
 export function parseProject(input: unknown): Project {
-  const o = asObject(input, '根节点');
+  const source = asObject(input, '根节点');
   if (
-    o.version !== 1 &&
-    o.version !== 2 &&
-    o.version !== 3 &&
-    o.version !== 4 &&
-    o.version !== 5 &&
-    o.version !== 6 &&
-    o.version !== 7 &&
-    o.version !== 8 &&
-    o.version !== 9 &&
-    o.version !== 10 &&
-    o.version !== 11 &&
-    o.version !== 12 &&
-    o.version !== 13 &&
-    o.version !== 14 &&
-    o.version !== 15
+    source.version !== 1 &&
+    source.version !== 2 &&
+    source.version !== 3 &&
+    source.version !== 4 &&
+    source.version !== 5 &&
+    source.version !== 6 &&
+    source.version !== 7 &&
+    source.version !== 8 &&
+    source.version !== 9 &&
+    source.version !== 10 &&
+    source.version !== 11 &&
+    source.version !== 12 &&
+    source.version !== 13 &&
+    source.version !== 14 &&
+    source.version !== 15 &&
+    source.version !== 16
   ) {
-    fail(`不支持的版本 ${JSON.stringify(o.version)}（当前支持 version: 1、2、3、4、5、6、7、8、9、10、11、12、13、14 与 15）`);
+    fail(`不支持的版本 ${JSON.stringify(source.version)}（当前支持 version: 1、2、3、4、5、6、7、8、9、10、11、12、13、14、15 与 16）`);
   }
+  const legacyTiming = source.version < 16;
+  const o = legacyTiming ? migrateLegacyTiming(source) : source;
   const legacyScale = o.version === 1;
   const legacyStyle = o.version === 1 || o.version === 2;
-  const durationMs = Math.round(numField(o, 'durationMs', '项目'));
+  const durationMs = legacyTiming
+    ? Math.round(numField(o, 'durationMs', '项目'))
+    : wholeSecondField(o, 'durationMs', '项目');
   if (durationMs < 1) fail('durationMs 必须大于 0');
   const title = typeof o.title === 'string' ? o.title : '未命名关卡';
   let snapMs: SnapStepMs = DEFAULT_SNAP_MS;
@@ -226,8 +387,8 @@ export function parseProject(input: unknown): Project {
   const beats: Beat[] = o.beats.map((raw, i) => {
     const path = `beats[${i}]`;
     const b = asObject(raw, path);
-    const startMs = Math.round(numField(b, 'startMs', path));
-    const endMs = Math.round(numField(b, 'endMs', path));
+    const startMs = legacyTiming ? Math.round(numField(b, 'startMs', path)) : wholeSecondField(b, 'startMs', path);
+    const endMs = legacyTiming ? Math.round(numField(b, 'endMs', path)) : wholeSecondField(b, 'endMs', path);
     if (endMs <= startMs) fail(`${path} 的 endMs 必须大于 startMs`);
 
     let kind: BeatKind = 'traversal';
@@ -305,8 +466,8 @@ export function parseProject(input: unknown): Project {
   const environments: EnvSegment[] = o.environments.map((raw, i) => {
     const path = `environments[${i}]`;
     const e = asObject(raw, path);
-    const startMs = Math.round(numField(e, 'startMs', path));
-    const endMs = Math.round(numField(e, 'endMs', path));
+    const startMs = legacyTiming ? Math.round(numField(e, 'startMs', path)) : wholeSecondField(e, 'startMs', path);
+    const endMs = legacyTiming ? Math.round(numField(e, 'endMs', path)) : wholeSecondField(e, 'endMs', path);
     if (endMs <= startMs) fail(`${path} 的 endMs 必须大于 startMs`);
     let kind: EnvKind = 'environment';
     if (e.kind !== undefined) {
@@ -360,7 +521,7 @@ export function parseProject(input: unknown): Project {
       tension.points.forEach((raw, i) => {
         const path = `tension.points[${i}]`;
         const p = asObject(raw, path);
-        const t = Math.round(numField(p, 't', path));
+        const t = legacyTiming ? Math.round(numField(p, 't', path)) : wholeSecondField(p, 't', path);
         const rawV = numField(p, 'v', path);
         if (t < 0 || t > durationMs) fail(`${path}.t 必须在 0 到 durationMs 之间`);
         if (legacyScale) {
@@ -421,7 +582,7 @@ export function parseProject(input: unknown): Project {
   };
 
   const project: Project = {
-    version: 15,
+    version: 16,
     title,
     durationMs,
     snapMs,
