@@ -6202,7 +6202,7 @@ html {
 }
 
 .enemy-dialog {
-  width: min(460px, 100%);
+  width: min(520px, 100%);
   padding: 0;
   overflow: hidden;
 }
@@ -6215,6 +6215,124 @@ html {
 .enemy-dialog .modal-sub {
   margin-top: 6px;
   line-height: 1.6;
+}
+
+.enemy-dialog-body {
+  padding: 0 22px 14px;
+}
+
+.enemy-delete-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--surface-soft) 70%, transparent);
+}
+
+.enemy-delete-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 7px 10px;
+}
+
+.enemy-delete-row + .enemy-delete-row {
+  border-top: 1px solid var(--line);
+}
+
+.enemy-delete-name {
+  flex: 1 1 110px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.5;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.enemy-delete-options {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-muted);
+}
+
+.enemy-delete-option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.enemy-delete-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.enemy-delete-option:hover {
+  color: var(--ink);
+}
+
+.enemy-delete-option.is-selected {
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--input-bg);
+  box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-card-sm);
+}
+
+.enemy-delete-option.is-danger:hover {
+  color: var(--danger);
+}
+
+.enemy-delete-option.is-danger.is-selected {
+  color: var(--danger);
+  background: var(--danger-soft);
+  box-shadow: 0 0 0 1px var(--danger-border-strong);
+}
+
+.enemy-delete-option:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.enemy-delete-hint {
+  margin: 10px 0 0;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+.enemy-delete-summary {
+  margin: 5px 0 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
 }
 
 .enemy-dialog-foot {

@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -220,6 +221,13 @@ export function EnemyDock({
   const [categoryFormId, setCategoryFormId] = useState<string | null>(null);
   const [categoryName, setCategoryName] = useState('');
   const [categoryDeleteTarget, setCategoryDeleteTarget] = useState<string | null>(null);
+  // Canonical preset names explicitly marked “直接删除” in the delete-category dialog.
+  // Empty by default so every enemy in the category moves to uncategorized.
+  const [deletePresetNames, setDeletePresetNames] = useState<string[]>([]);
+  const closeCategoryDeleteDialog = useCallback(() => {
+    setCategoryDeleteTarget(null);
+    setDeletePresetNames([]);
+  }, []);
   const [revealedPreset, setRevealedPreset] = useState<{
     name: string;
     paneId: string;
@@ -245,7 +253,7 @@ export function EnemyDock({
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        setCategoryDeleteTarget(null);
+        closeCategoryDeleteDialog();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -271,7 +279,7 @@ export function EnemyDock({
     };
     window.addEventListener('keydown', onDialogKeyDown, true);
     return () => window.removeEventListener('keydown', onDialogKeyDown, true);
-  }, [deleteDialogOpen]);
+  }, [deleteDialogOpen, closeCategoryDeleteDialog]);
 
   const panesRef = useRef<HTMLDivElement | null>(null);
   const tabFlipPositionsRef = useRef(new Map<string, { x: number; y: number }>());
@@ -952,22 +960,59 @@ export function EnemyDock({
     setDockHeight(null);
   }
 
-  function deleteCategoryNow(category: { id: string; name: string }, movesPresets: boolean) {
-    onEdit((current) => deleteEnemyCategory(current, category.id));
-    notify(
-      movesPresets
-        ? tr('已删除类别「{name}」，其预设已移入未分类', { name: category.name })
-        : tr('已删除类别「{name}」', { name: category.name }),
-    );
+  function deleteCategoryNow(
+    category: { id: string; name: string },
+    presets: readonly string[],
+    deletePresets: readonly string[],
+  ) {
+    onEdit((current) => deleteEnemyCategory(current, category.id, { deletePresets }));
+    const total = presets.length;
+    const deleted = deletePresets.length;
+    const moved = total - deleted;
+    let message: string;
+    if (total === 0) {
+      message = tr('已删除类别「{name}」', { name: category.name });
+    } else if (deleted === 0) {
+      message = tr('已删除类别「{name}」，其预设已移入未分类', { name: category.name });
+    } else if (moved === 0) {
+      message = tr('已删除类别「{name}」，其 {count} 个敌人已直接删除', {
+        name: category.name,
+        count: deleted,
+      });
+    } else {
+      message = tr('已删除类别「{name}」：{moved} 个敌人移入未分类，{deleted} 个直接删除', {
+        name: category.name,
+        moved,
+        deleted,
+      });
+    }
+    notify(message);
   }
+
+  function setDeleteDestination(name: string, destination: 'move' | 'delete') {
+    setDeletePresetNames((current) => {
+      if (destination === 'delete') {
+        return current.includes(name) ? current : [...current, name];
+      }
+      return current.includes(name) ? current.filter((item) => item !== name) : current;
+    });
+  }
+
+  const deletingPresets = deletingCategory
+    ? project.enemyPresets.filter(
+        (name) => project.enemyPresetCategories[name] === deletingCategory.id,
+      )
+    : [];
+  const directDeleteSet = new Set(deletePresetNames);
+  const directDeleteCount = deletingPresets.filter((name) => directDeleteSet.has(name)).length;
+  const movedCount = deletingPresets.length - directDeleteCount;
+  const deletingCategoryId = deletingCategory?.id ?? '';
 
   function confirmDeleteCategory() {
     if (!deletingCategory) return;
-    const movesPresets = project.enemyPresets.some(
-      (name) => project.enemyPresetCategories[name] === deletingCategory.id,
-    );
-    deleteCategoryNow(deletingCategory, movesPresets);
-    setCategoryDeleteTarget(null);
+    const deletePresets = deletingPresets.filter((name) => directDeleteSet.has(name));
+    deleteCategoryNow(deletingCategory, deletingPresets, deletePresets);
+    closeCategoryDeleteDialog();
   }
 
   const previewLayout =
@@ -1238,9 +1283,10 @@ export function EnemyDock({
                                 event.stopPropagation();
                                 // 空类别（没有预设敌人）直接删除，无需确认弹窗。
                                 if (presets.length === 0) {
-                                  deleteCategoryNow(activeCat, false);
+                                  deleteCategoryNow(activeCat, [], []);
                                   return;
                                 }
+                                setDeletePresetNames([]);
                                 setCategoryDeleteTarget(activeCat.id);
                               }}
                             >
@@ -1594,7 +1640,7 @@ export function EnemyDock({
         <div
           className="modal-backdrop enemy-dialog-backdrop"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setCategoryDeleteTarget(null);
+            if (event.target === event.currentTarget) closeCategoryDeleteDialog();
           }}
         >
           <div
@@ -1611,7 +1657,7 @@ export function EnemyDock({
                 <h2 id="delete-category-dialog-title">{tr('删除敌人类别？')}</h2>
                 <p className="modal-sub" id="delete-category-dialog-desc">
                   {tr(
-                    '确定要删除类别「{name}」吗？该类别下的预设会移入「未分类」，所有 Beat 中的敌人不会改变。',
+                    '确定要删除类别「{name}」吗？请为下列敌人选择去向：移入「未分类」，或直接删除。',
                     { name: deletingCategory.name },
                   )}
                 </p>
@@ -1620,18 +1666,84 @@ export function EnemyDock({
                 type="button"
                 className="modal-close"
                 aria-label={tr('关闭')}
-                onClick={() => setCategoryDeleteTarget(null)}
+                onClick={closeCategoryDeleteDialog}
               >
                 ×
               </button>
             </div>
+            {deletingPresets.length > 0 && (
+              <div className="enemy-dialog-body">
+                <div className="enemy-delete-list" role="list" data-delete-category-list>
+                  {deletingPresets.map((name, index) => {
+                    const direct = directDeleteSet.has(name);
+                    return (
+                      <div
+                        key={name}
+                        className="enemy-delete-row"
+                        role="listitem"
+                        data-delete-enemy={name}
+                        data-delete-mode={direct ? 'delete' : 'move'}
+                      >
+                        <span className="enemy-delete-name" title={name}>
+                          {name}
+                        </span>
+                        <div
+                          className="enemy-delete-options"
+                          role="radiogroup"
+                          aria-label={tr('敌人「{name}」的去向', { name })}
+                        >
+                          <label
+                            className={`enemy-delete-option${direct ? '' : ' is-selected'}`}
+                          >
+                            <input
+                              type="radio"
+                              name={`delete-category-${deletingCategoryId}-${index}`}
+                              value="move"
+                              checked={!direct}
+                              onChange={() => setDeleteDestination(name, 'move')}
+                              data-delete-destination="move"
+                            />
+                            <span>{tr('移入未分类')}</span>
+                          </label>
+                          <label
+                            className={`enemy-delete-option is-danger${direct ? ' is-selected' : ''}`}
+                          >
+                            <input
+                              type="radio"
+                              name={`delete-category-${deletingCategoryId}-${index}`}
+                              value="delete"
+                              checked={direct}
+                              onChange={() => setDeleteDestination(name, 'delete')}
+                              data-delete-destination="delete"
+                            />
+                            <span>{tr('直接删除')}</span>
+                          </label>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="enemy-delete-hint">
+                  {tr(
+                    '移入「未分类」的敌人会保留预设与备注，Beat 中的敌人不变；直接删除的敌人会从预设库和所有 Beat 中移除。',
+                  )}
+                </p>
+                <p className="enemy-delete-summary" data-delete-summary aria-live="polite">
+                  {tr('共 {total} 个敌人：{moved} 个移入「未分类」，{deleted} 个直接删除。', {
+                    total: deletingPresets.length,
+                    moved: movedCount,
+                    deleted: directDeleteCount,
+                  })}
+                </p>
+              </div>
+            )}
             <div className="modal-foot enemy-dialog-foot">
               <button
                 type="button"
                 className="btn btn-ghost"
                 data-cancel-delete-category
                 autoFocus
-                onClick={() => setCategoryDeleteTarget(null)}
+                onClick={closeCategoryDeleteDialog}
               >
                 {tr('取消')}
               </button>

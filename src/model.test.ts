@@ -898,6 +898,113 @@ describe('enemy preset library', () => {
     expect(deleteEnemyCategory(deleted, 'missing')).toBe(deleted);
   });
 
+  it('deletes chosen presets of a category everywhere while the rest move to uncategorized', () => {
+    let p = makeSampleProject();
+    p = addEnemyCategory(p, 'Boss', 'cat-boss');
+    p = addEnemyCategory(p, 'Elite', 'cat-elite');
+    p = moveEnemyPresetToCategory(p, 'MELEE', 'cat-boss');
+    p = moveEnemyPresetToCategory(p, 'RANGE', 'cat-boss');
+    p = addEnemyPreset(p, 'DRAGON', 'cat-boss');
+    p = moveEnemyPresetToCategory(p, 'BOSS', 'cat-elite');
+    p = setEnemyPresetNote(p, 'MELEE', 'front line');
+    p = setEnemyPresetNote(p, 'RANGE', 'back line');
+    p = setEnemyPresetNote(p, 'DRAGON', 'wave 2 boss');
+    p = setEnemyPresetNote(p, 'BOSS', 'final');
+    p = addOrIncrementEnemyTag(p, 'beat-1', 'DRAGON');
+    p = addOrIncrementEnemyTag(p, 'beat-3', 'RANGE');
+    p = updateBeat(p, 'beat-3', (beat) => {
+      beat.enemies.push({ id: 'enemy-lower', name: '  dragon ' });
+    });
+    p = addOrIncrementEnemyTag(p, 'beat-1', 'MELEE');
+    p = setBeatLocked(p, 'beat-2', true);
+    const before = p;
+    const next = deleteEnemyCategory(p, 'cat-boss', { deletePresets: [' dragon ', 'RANGE'] });
+    const isDoomed = (name: string) => ['dragon', 'range'].includes(name.trim().toLowerCase());
+    expect(next.enemyCategories.map((category) => category.id)).toEqual(['cat-elite']);
+    expect(next.enemyPresets).not.toContain('DRAGON');
+    expect(next.enemyPresets).not.toContain('RANGE');
+    expect(next.enemyPresets).toContain('MELEE');
+    expect(next.enemyPresets).toContain('BOSS');
+    expect(next.enemyPresetCategories.MELEE).toBeUndefined();
+    expect(next.enemyPresetCategories.DRAGON).toBeUndefined();
+    expect(next.enemyPresetCategories.RANGE).toBeUndefined();
+    expect(next.enemyPresetCategories.BOSS).toBe('cat-elite');
+    expect(next.enemyPresetNotes.MELEE).toBe('front line');
+    expect(next.enemyPresetNotes.DRAGON).toBeUndefined();
+    expect(next.enemyPresetNotes.RANGE).toBeUndefined();
+    expect(next.enemyPresetNotes.BOSS).toBe('final');
+    for (const beat of next.beats) {
+      expect(beat.enemies.some((enemy) => isDoomed(enemy.name))).toBe(false);
+    }
+    // Moved MELEE keeps its tags (including the one added to beat-1); locked beat loses doomed tags.
+    expect(next.beats[0].enemies.map((enemy) => enemy.name)).toEqual(['MELEE']);
+    expect(next.beats[1].enemies.map((enemy) => enemy.name)).toEqual(['MELEE', 'MID-BOSS']);
+    expect(next.beats[1].locked).toBe(true);
+    expect(next.beats[3].enemies.map((enemy) => enemy.name)).toEqual(['MELEE']);
+    expect(next.beats.find((beat) => beat.id === 'beat-12')?.enemies.map((enemy) => enemy.name)).toEqual(['BOSS']);
+    // Source project stays untouched.
+    expect(before.enemyPresets).toContain('DRAGON');
+    expect(before.beats[0].enemies.map((enemy) => enemy.name)).toEqual(['DRAGON', 'MELEE']);
+  });
+
+  it('deletes every preset of a category when all are marked for direct deletion', () => {
+    let p = makeSampleProject();
+    p = addEnemyCategory(p, 'Boss', 'cat-boss');
+    p = addEnemyCategory(p, 'Elite', 'cat-elite');
+    p = addEnemyPreset(p, 'DRAGON', 'cat-boss');
+    p = moveEnemyPresetToCategory(p, 'MELEE', 'cat-boss');
+    p = moveEnemyPresetToCategory(p, 'BOSS', 'cat-elite');
+    p = setEnemyPresetNote(p, 'DRAGON', 'boss note');
+    p = setEnemyPresetNote(p, 'BOSS', 'elite note');
+    const next = deleteEnemyCategory(p, 'cat-boss', { deletePresets: ['DRAGON', 'MELEE'] });
+    expect(next.enemyCategories.map((category) => category.id)).toEqual(['cat-elite']);
+    expect(next.enemyPresets).not.toContain('DRAGON');
+    expect(next.enemyPresets).not.toContain('MELEE');
+    expect(next.enemyPresets).toContain('BOSS');
+    expect(next.enemyPresetCategories.BOSS).toBe('cat-elite');
+    expect(next.enemyPresetNotes).toEqual({ BOSS: 'elite note' });
+    for (const beat of next.beats) {
+      expect(beat.enemies.some((enemy) => ['dragon', 'melee'].includes(enemy.name.trim().toLowerCase()))).toBe(false);
+    }
+    expect(next.beats.find((beat) => beat.id === 'beat-12')?.enemies.map((enemy) => enemy.name)).toEqual(['BOSS']);
+  });
+
+  it('ignores delete choices that are not in the deleted category', () => {
+    let p = makeSampleProject();
+    p = addEnemyCategory(p, 'Boss', 'cat-boss');
+    p = addEnemyCategory(p, 'Elite', 'cat-elite');
+    p = addEnemyPreset(p, 'DRAGON', 'cat-boss');
+    p = moveEnemyPresetToCategory(p, 'BOSS', 'cat-elite');
+    p = setEnemyPresetNote(p, 'BOSS', 'elite note');
+    p = setEnemyPresetNote(p, 'DRAGON', 'boss note');
+    const next = deleteEnemyCategory(p, 'cat-boss', {
+      deletePresets: ['BOSS', 'MELEE', 'NOT-THERE', '  ', '', 'DRAGON'],
+    });
+    // Only DRAGON belonged to cat-boss; BOSS (other category) and MELEE (uncategorized) stay intact.
+    expect(next.enemyCategories.map((category) => category.id)).toEqual(['cat-elite']);
+    expect(next.enemyPresets).toContain('BOSS');
+    expect(next.enemyPresets).toContain('MELEE');
+    expect(next.enemyPresets).not.toContain('DRAGON');
+    expect(next.enemyPresetCategories).toEqual({ BOSS: 'cat-elite' });
+    expect(next.enemyPresetNotes).toEqual({ BOSS: 'elite note' });
+    expect(next.beats.find((beat) => beat.id === 'beat-12')?.enemies.map((enemy) => enemy.name)).toEqual(['BOSS']);
+    expect(next.beats.find((beat) => beat.id === 'beat-2')?.enemies.map((enemy) => enemy.name)).toEqual([
+      'MELEE',
+      'RANGE',
+      'MID-BOSS',
+    ]);
+  });
+
+  it('returns the same project for unknown categories even when delete choices are given', () => {
+    const p = makeSampleProject();
+    expect(deleteEnemyCategory(p, 'missing', { deletePresets: ['MELEE'] })).toBe(p);
+    const empty = addEnemyCategory(p, 'Empty', 'cat-empty');
+    const afterEmpty = deleteEnemyCategory(empty, 'cat-empty', { deletePresets: ['MELEE'] });
+    expect(afterEmpty.enemyCategories).toEqual([]);
+    expect(afterEmpty.enemyPresets).toEqual(empty.enemyPresets);
+    expect(afterEmpty.beats).toEqual(empty.beats);
+  });
+
   it('moves presets between categories and clears stale category assignments', () => {
     const base = addEnemyCategory(makeSampleProject(), 'Boss', 'cat-boss');
     const added = addEnemyPreset(base, 'DRAGON', 'cat-boss');
