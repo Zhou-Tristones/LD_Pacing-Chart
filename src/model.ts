@@ -737,13 +737,53 @@ export function renameEnemyCategory(project: Project, categoryId: string, rawNam
   });
 }
 
-/** Delete a category; its presets move to uncategorized and Beat enemy tags stay untouched. */
-export function deleteEnemyCategory(project: Project, categoryId: string): Project {
+export interface DeleteEnemyCategoryOptions {
+  /**
+   * Preset names that should be deleted everywhere instead of moving to uncategorized.
+   * Names that are not currently in this category are ignored (case-insensitive, trimmed).
+   */
+  deletePresets?: readonly string[];
+}
+
+/**
+ * Delete a category. Presets in it move to uncategorized (Beat enemy tags stay untouched)
+ * unless listed in `options.deletePresets`, in which case they are removed everywhere:
+ * library entry, category mapping, note, and every Beat tag with the same name.
+ */
+export function deleteEnemyCategory(
+  project: Project,
+  categoryId: string,
+  options?: DeleteEnemyCategoryOptions,
+): Project {
   if (!project.enemyCategories.some((category) => category.id === categoryId)) return project;
+  const requestedKeys = new Set(
+    (options?.deletePresets ?? []).map((name) => name.trim().toLowerCase()),
+  );
+  const doomedNames = new Set(
+    project.enemyPresets.filter(
+      (name) =>
+        project.enemyPresetCategories[name] === categoryId &&
+        requestedKeys.has(name.trim().toLowerCase()),
+    ),
+  );
+  const doomedKeys = new Set(Array.from(doomedNames, (name) => name.trim().toLowerCase()));
   return updateProject(project, (draft) => {
     draft.enemyCategories = draft.enemyCategories.filter((category) => category.id !== categoryId);
+    if (doomedNames.size > 0) {
+      draft.enemyPresets = draft.enemyPresets.filter((name) => !doomedNames.has(name));
+    }
     for (const [preset, id] of Object.entries(draft.enemyPresetCategories)) {
-      if (id === categoryId) delete draft.enemyPresetCategories[preset];
+      if (doomedNames.has(preset) || id === categoryId) delete draft.enemyPresetCategories[preset];
+    }
+    for (const preset of Object.keys(draft.enemyPresetNotes)) {
+      if (doomedNames.has(preset)) delete draft.enemyPresetNotes[preset];
+    }
+    if (doomedNames.size > 0) {
+      for (const beat of draft.beats) {
+        beat.enemies = beat.enemies.filter(
+          (enemy) => !doomedKeys.has(enemy.name.trim().toLowerCase()),
+        );
+      }
     }
   });
 }

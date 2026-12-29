@@ -682,9 +682,12 @@ const EN: Record<string, string> = {
   "重命名敌人类别 {name}": "Rename enemy category {name}",
   "重命名类别": "Rename category",
   "删除敌人类别 {name}": "Delete enemy category {name}",
-  "删除类别（预设移入未分类）": "Delete category (presets move to Uncategorized)",
   "已删除类别「{name}」，其预设已移入未分类": "Deleted category “{name}”; its presets moved to Uncategorized",
   "已删除类别「{name}」": "Deleted category “{name}”",
+  "已删除类别「{name}」，其 {count} 个敌人已直接删除":
+    "Deleted category “{name}”; {count} enemies deleted directly",
+  "已删除类别「{name}」：{moved} 个敌人移入未分类，{deleted} 个直接删除":
+    "Deleted category “{name}”: {moved} enemies moved to Uncategorized, {deleted} deleted directly",
   "类别名称…": "Category name…",
   "敌人类别名称": "Category name",
   "新敌人类别名称": "New category name",
@@ -729,8 +732,15 @@ const EN: Record<string, string> = {
   "添加预设敌人": "Add preset enemy",
   "删除类别": "Delete category",
   "删除敌人类别？": "Delete enemy category?",
-  "确定要删除类别「{name}」吗？该类别下的预设会移入「未分类」，所有 Beat 中的敌人不会改变。":
-    "Delete category “{name}”? Presets in it will move to Uncategorized. Enemies already added to Beats are unchanged.",
+  "确定要删除类别「{name}」吗？请为下列敌人选择去向：移入「未分类」，或直接删除。":
+    "Delete category “{name}”? Choose what happens to each enemy below: move it to Uncategorized, or delete it directly.",
+  "移入未分类": "Move to Uncategorized",
+  "直接删除": "Delete directly",
+  "敌人「{name}」的去向": "Destination for enemy “{name}”",
+  "移入「未分类」的敌人会保留预设与备注，Beat 中的敌人不变；直接删除的敌人会从预设库和所有 Beat 中移除。":
+    "Enemies moved to Uncategorized keep their preset and note; enemies already in Beats stay unchanged. Enemies deleted directly are removed from the preset library and from every Beat.",
+  "共 {total} 个敌人：{moved} 个移入「未分类」，{deleted} 个直接删除。":
+    "Total {total}: {moved} moved to Uncategorized, {deleted} deleted directly.",
   "关闭": "Close",
   "拖动调整敌人顺序": "Drag to reorder enemies",
   "锁定区间不可调整敌人顺序": "Locked range: enemy order cannot be changed",
